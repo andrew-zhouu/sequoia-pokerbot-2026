@@ -41,3 +41,9 @@ histories/
 .idea/
 .vscode/
 .DS_Store
+
+# Generated / hand histories from the kit
+**/*.egg-info/
+**/hand-history/sample.jsonl
+**/hand-history/sample.jsonl.gz
+**/hand-history/coverage.json

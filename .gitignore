@@ -57,3 +57,4 @@ data/
 bench/*.log
 bench/results/
 bench/v1/
+bench/v2/

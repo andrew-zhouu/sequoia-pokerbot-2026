@@ -155,6 +155,32 @@ def preflop_score(cards):
     return scores[0] + 0.25 * scores[1] + 0.1 * scores[2]
 
 
+def _score_table():
+    import random
+    rng = random.Random(7)
+    return sorted(preflop_score(rng.sample(ALL, 3)) for _ in range(20000))
+
+
+SCORES = _score_table()
+
+
+def percentile(cards):
+    """Fraction of random three-card hands this hand beats preflop (0..1)."""
+    from bisect import bisect_left
+    return bisect_left(SCORES, preflop_score(cards)) / len(SCORES)
+
+
+# Fraction of hands to open when folded to us, by players still to act behind us.
+OPEN = {0: 1.0, 1: 0.72, 2: 0.50, 3: 0.38, 4: 0.30, 5: 0.24, 6: 0.19, 7: 0.15, 8: 0.13, 9: 0.12}
+
+
+def behind(state):
+    """Opponents still in the hand who have not acted voluntarily yet this hand."""
+    acted = {e.seat for e in state.history if e.kind in ("fold", "check", "call", "raise")}
+    return sum(1 for s in state.seats
+               if s.seat != state.seat and s.status == "active" and s.seat not in acted)
+
+
 def position(state):
     """0.0 = first to act preflop, 1.0 = button."""
     live = [s.seat for s in state.seats if s.status != "busted"]
@@ -188,37 +214,48 @@ def me(state):
 
 
 def decide_preflop(state):
+    """Ranges as hand percentiles: wider with fewer players left to act, better pot odds and
+    shorter stacks; push or fold at 15 big blinds or less."""
     bb = max(1, state.blinds.big_blind)
     my = me(state)
-    stack_bb = (my.stack + my.bet) / bb
-    score = preflop_score(state.cards)
-    pos = position(state)
+    mine = my.stack + my.bet
+    others = [s.stack + s.bet for s in state.seats
+              if s.seat != state.seat and s.status in ("active", "all_in")]
+    eff_bb = min(mine, max(others, default=mine)) / bb
+    pct = percentile(state.cards)
+    k = behind(state)
     high_bet = max(s.bet for s in state.seats)
-    facing_raise = high_bet > bb
     to_call = state.to_call
-    open_th = 13.5 - 3.0 * pos  # Three cards: everyone is stronger, so tighter than hold'em.
-    if stack_bb <= 12:  # Push or fold.
-        jam_th = (12.5 if facing_raise else 10.5 - 2.5 * pos) - (12 - stack_bb) * 0.25
-        if score >= jam_th:
-            return raise_to(state, my.stack + my.bet) or call_or_check(state)
-        return fold_or_check(state)
-    if not facing_raise:
-        if score >= open_th:
-            limpers = sum(1 for s in state.seats if s.bet == bb and s.seat != state.seat)
-            return raise_to(state, bb * (2.5 + limpers)) or call_or_check(state)
+    jam = lambda: raise_to(state, mine) or call_or_check(state)
+
+    if high_bet <= bb:  # Unopened, or limped.
+        limpers = sum(1 for e in state.history if e.kind == "call")
+        frac = OPEN.get(k, 0.12) * (0.8 ** max(0, limpers))
+        if eff_bb <= 15:
+            if pct >= 1 - min(0.95, frac * (1 + (15 - eff_bb) / 12)):
+                return jam()
+        elif pct >= 1 - frac:
+            size = 2.2 if len(others) <= 1 else 2.5
+            return raise_to(state, int(bb * (size + max(0, limpers)))) or call_or_check(state)
         if state.can("check"):
             return Action.check()
-        if score >= open_th - 2 and to_call <= bb // 2 + 1:  # Complete the small blind.
+        if to_call <= bb // 2 + 1 and pct >= 1 - min(0.9, frac * 1.6):  # Complete the SB.
             return Action.call()
         return Action.fold()
-    raise_bb = high_bet / bb
-    if score >= 19.5 or (score >= 17 and raise_bb <= 4):
-        if stack_bb <= 30:
-            return raise_to(state, my.stack + my.bet) or call_or_check(state)
-        return raise_to(state, high_bet * 3) or call_or_check(state)
+
+    # Facing a raise (or a shove).
     odds = to_call / (state.pot + to_call)
-    call_th = 15.5 - 2 * pos + 4 * odds + (0 if raise_bb <= 4 else 2)
-    if score >= call_th and to_call <= 0.25 * (my.stack + my.bet):
+    raisers = len({e.seat for e in state.history if e.kind == "raise"})
+    defend = (0.12 + 1.1 * odds) / (1 + 0.15 * k) / (1 + 0.5 * max(0, raisers - 1))
+    if to_call >= 0.5 * mine:  # Calling commits us: pure pot odds, Pittsburgh runs close.
+        defend = 0.06 + 1.0 * odds
+    defend = min(0.85, defend)
+    reraise = defend * 0.3
+    if pct >= 1 - reraise:
+        if eff_bb <= 25 or to_call >= 0.3 * mine:
+            return jam()
+        return raise_to(state, high_bet * 3) or call_or_check(state)
+    if pct >= 1 - defend:
         return call_or_check(state)
     return fold_or_check(state)
 
@@ -238,7 +275,7 @@ def decide_postflop(state):
             return raise_to(state, high_bet + max(state.blinds.big_blind, int(pot * size))) or Action.check()
         return Action.check()
     odds = to_call / (pot + to_call)
-    if eq >= 0.82 and state.can("raise"):
+    if eq >= (0.75 if opponents == 1 else 0.82) and state.can("raise"):
         return raise_to(state, high_bet + max(to_call, int((pot + to_call) * 0.8))) or Action.call()
     if eq >= odds + 0.04 or (eq >= odds and to_call <= state.blinds.big_blind):
         return Action.call()

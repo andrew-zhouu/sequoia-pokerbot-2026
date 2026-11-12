@@ -51,3 +51,4 @@ histories/
 # Local benchmark harness output
 bench/*.log
 bench/results/
+bench/v1/

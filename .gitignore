@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+id_*
+*.pub
+api-key*
+*secret*
+*credentials*
+.ssh/
+.config/
+
+# Tournament artifacts
+starter-kit.zip
+*.zip
+hand_histories/
+histories/
+*.handhistory
+*.hands
+*.log
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

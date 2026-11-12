@@ -47,3 +47,7 @@ histories/
 **/hand-history/sample.jsonl
 **/hand-history/sample.jsonl.gz
 **/hand-history/coverage.json
+
+# Local benchmark harness output
+bench/*.log
+bench/results/

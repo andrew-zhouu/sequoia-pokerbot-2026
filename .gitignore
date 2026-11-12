@@ -47,3 +47,8 @@ histories/
 **/hand-history/sample.jsonl
 **/hand-history/sample.jsonl.gz
 **/hand-history/coverage.json
+
+# Round hand-history downloads (big, private)
+data/
+*.jsonl
+*.jsonl.gz

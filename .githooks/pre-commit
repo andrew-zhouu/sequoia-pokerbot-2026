@@ -1,0 +1,8 @@
+#!/bin/sh
+# Enforces AGENTS.md P1: any commit that changes files must also stage log/CHANGELOG.md.
+# Bypass only for trivial fixups: git commit --no-verify
+staged=$(git diff --cached --name-only)
+[ -z "$staged" ] && exit 0
+echo "$staged" | grep -qx 'log/CHANGELOG.md' && exit 0
+echo "pre-commit: stage a one-line entry in log/CHANGELOG.md (see AGENTS.md P1)." >&2
+exit 1

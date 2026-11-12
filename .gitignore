@@ -52,3 +52,7 @@ histories/
 data/
 *.jsonl
 *.jsonl.gz
+
+# Local benchmark harness output
+bench/*.log
+bench/results/

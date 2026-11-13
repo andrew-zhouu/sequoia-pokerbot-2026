@@ -338,6 +338,10 @@ def decide_preflop(state, m):
             # S005: these opens earned +0.5 to +0.8 bb each in round 6 at S004's 0.6 / 0.75, which already matched the
             # top-15 teams' frequencies (30/20/16/12% with 3/4/5/6 behind): widen only slightly.
             frac *= 0.66 if alive >= 7 else 0.82
+        if k == 1 and alive > 2 and limpers == 0:
+            # S006 wildcard: folded to us in the small blind, attack almost always. The big blind folds 58-68% to a raise
+            # and 77-80% to a shove; our small-blind opens earned +0.26 bb in round 6 while a fold costs 0.5 bb.
+            frac = max(frac, 0.88)
         jam_zone = JAM_LATE if k <= 2 else JAM_EARLY  # Field calls ~20-30% of 8-25 BB shoves.
         if eff_bb <= jam_zone:
             # Tighten against players behind who call shoves often, widen against folders.
@@ -348,7 +352,12 @@ def decide_preflop(state, m):
                 cj = sum(rate(seat_stat(m, s)[7], seat_stat(m, s)[6], PRIOR_CALLJAM)
                          for s in waiting) / len(waiting)
                 frac *= max(0.6, min(1.3, PRIOR_CALLJAM / max(0.05, cj)))
-            if pct >= 1 - min(0.95, frac * (1 + (jam_zone - eff_bb) / 12)):
+            width = min(0.95, frac * (1 + (jam_zone - eff_bb) / 12))
+            if eff_bb <= 6:
+                # S006 wildcard: never get blinded out. Shoves at 6 bb or less earned +0.46 to +0.64 bb from every seat
+                # in round 6, and one bust in five is a stack that was blinded down without acting.
+                width = max(width, 0.70)
+            if pct >= 1 - width:
                 return jam()
         elif pct >= 1 - frac:
             size = 3.0 if k == 1 and alive > 2 else 2.2  # SB vs BB: the BB folds 68% to 3x, 58% to 2.5x.

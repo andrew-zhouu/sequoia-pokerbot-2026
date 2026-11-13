@@ -14,7 +14,11 @@ the starter kit wins: fix our docs and log the fix.
   Overruns drain a 100 ms per-table bank, and a timeout means check/fold plus a lost decision. **No strategy ships without a latency measurement.**
 - Stateless: nothing on `self` or in module globals may carry info between calls or tables (using globals that way **breaks the rules**).
   Per-table memory goes only in the returned `memory` bytes (keep < 16 KB, parse defensively, a truncated blob must not crash).
-- Heavy work (tables, models, warm-up predictions) happens at **import time**. Submission is a zip of up to 50 MB with `agent.py` at its root.
+- **The upload test match has no time bank**, so a decision over 1 ms is a failure there, and failing more than 10% rejects the upload.
+- Heavy work (tables, models, warm-up predictions) happens at **import time**. Production forks after import, so threads started at import die.
+  Set the thread env vars to 1 at the top of `agent.py` before importing numpy/torch/numba (see RULES §Timing). Packaging limits are in RULES §Sandbox.
+- Raise sizes: `int()` and clamp to `[min_amount, max_amount]`. Floats round down, and an out-of-range raise fails (facing a bet, it folds).
+- Wrap memory parsing in try/except and reset on error: memory that crashes `act` comes back unchanged on every later turn.
 - Imports: only stdlib, `requirements.txt` libraries, `poker_agent_sdk`, `poker_agent_protocol`. **Never** `poker_engine`/`pokerkit` in the bot.
   No network, subprocesses, file writes, or background threads.
 - Always check legality with `state.can(...)`. `raise_to` is the **total** bet for the round. Handle `phase == "discard"` (legal action: `discard`).
@@ -23,7 +27,8 @@ the starter kit wins: fix our docs and log the fix.
 
 ## 2. Repo map
 `bot/` our submission (agent.py + shipped data) · `starter-kit/` organizers' kit (read-only) · `strategies/` one file per strategy + index
-· `docs/` rules, directives, insights, eval · `log/CHANGELOG.md` every change · `log/COMMS.md` distilled human exchanges · `tools/` scripts.
+· `docs/` rules, directives, insights, eval · `log/CHANGELOG.md` every change · `log/COMMS.md` distilled human exchanges
+· `bench/` latency + matched-seed comparison scripts · `tools/` scripts (`upload_bot.sh`).
 Development and testing happen on the team build box (`~/work`), which mirrors tournament machines. This Mac has no SDK installed.
 
 ## 3. Protocols (mandatory)

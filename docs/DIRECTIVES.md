@@ -13,7 +13,7 @@ Curated and deduplicated: edit in place, and keep each item one line. Source: `U
   calibrated "risky" plays that contradict the safe line but are +EV over their repetitions in a round. See `docs/GAME_INSIGHTS.md` §Plan.
 
 ## Open questions (resolve, then move the answer to RULES.md or a directive)
-- Q1 Schedule: when are rounds, how many, and what is the upload deadline? (On the competition site under Getting started; not in the kit.)
+- Q1 Round schedule, round weights, tiebreaks, freeze time: on the Format page (URL in RULES.md). Someone should paste it so we can distill it.
 - Q2 Do the side prizes (Scoops, Rivers Seen) carry real value? If so, how much, and is it worth biasing play toward them?
-- Q3 Are live rounds using the default config (8 seats, 250-hand cap, 50/30/20), or random payout splits and antes?
-- Q4 How are rounds scored overall: total points across tables, or an average? Is late-game resampling enabled?
+- Q3 Which defaults does each live round change (payout splits, antes, hand cap, decision_ms)? The answer is per round; `state.config` is the truth.
+- Q4 ~~How is a round scored?~~ Resolved: the average points per table. Still open: is late-game resampling enabled, and how are rounds weighted?

@@ -11,6 +11,8 @@ These are reasoned claims, not proven results. Verify them in simulation and rec
 - On flop and turn we play 3 cards against boards where opponents also hold 3. Equity runs closer than in hold'em, and draws are live on 2 boards.
 
 ## The tournament
+- **Round score = average points over thousands of tables**, so per-table variance washes out and only expected points per table matters.
+  A play that is −EV per instance can't be rescued by repetition. Each round snapshots the active bot at its start, so time uploads before rounds.
 - **Points, not chips.** 50/30/20 for the top 3 (or a random split). ICM makes chips concave, so avoid high-variance spots when stacks are mid/large, especially near
   the bubble (4 left). Always pull `state.config.payouts`.
 - **Blinds escalate fast** (20 hands per level, 250-hand cap). Starting depth is 100 bb, and by roughly hand 100 most stacks are under 15 bb.

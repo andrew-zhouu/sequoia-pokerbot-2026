@@ -22,5 +22,7 @@ but cannot close (5% wins); S002/S003 close (15% wins) but bust early (40% in 7t
 - 2026-11-12 | compute (uncommitted) | 8-seat vs v1 x3, v2 x2, v3b x2, seed 21, N=250 | S004 14.52 pts | 1st 22.8% 2nd 7.2% 3rd 4.8% | 0 fails | see Latency |
   WINS: +5.4 pts over v3b (9.08) and +0.6 over v1 (13.96) on the same seeds. SHORTCOMINGS: still 23% 7th-8th; opponents are our own old bots, not the field.
 
+- 2026-11-12 | ead73e8 | REAL ROUND 6, 10,003 tables | 14.31 ± 0.20 pts | 1st 17.9% 2nd 11.0% 3rd 10.4% | 0 fails | — | WINS: +1.56 over S001 (r5), +3.0 over S003 (r4); opens, shoves and re-shoves all profit. SHORTCOMINGS: open-then-fold -2.24 pts/table, deep preflop stack-offs, 7th-8th 24.8%, rank 35/111.
+
 ## Takeaways
 - Field truths behind every number: `docs/STRATEGY.md`. Next: ICM push/fold from `bot/preflop_eq.bin`, percentile-based postflop strength.

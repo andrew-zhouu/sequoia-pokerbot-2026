@@ -44,6 +44,8 @@ gives `.venv/bin/poker-agent` (`check`, `play`, `pack`) and lets `bench/latency.
 ## Paired A/B protocol (used for S004/S005)
 - Same 7 opponents and the same seeds for both arms, hero in seat 0: `poker-agent play HERO v1 v1 v3 v3 s4 s4 s4 --tables 150 --seed K --no-history`, K = 101..108.
 - Dealing is seeded per hand, so the per-seed difference is a paired sample. Report the mean difference and its standard error over seeds. 250 tables gives ±1.3 pts; decisions need 1,200+.
+- Each `play` uses about one core. More than ~15 at once on an 18-core machine makes decisions time out (failed decisions in every seat): cap the
+  process count or pass `--decision-ms 50`, and always check that failed decisions are near zero and evenly spread before trusting a result.
 - Local opponents are our own versions or fitted clones, not the field: a local gain is evidence, not proof. Check the next round download.
 
 ## Round analysis pipeline (2 minutes for a new round)

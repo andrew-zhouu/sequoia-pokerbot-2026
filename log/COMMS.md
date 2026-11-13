@@ -1,6 +1,11 @@
 # Comms log: distilled value from human ↔ agent exchanges (newest first)
 Format: `## YYYY-MM-DD · <who> → <agent>` followed by ≤3 bullets of durable value. Standing instructions are also promoted to `docs/DIRECTIVES.md`.
 
+## 2026-11-12 · user → claude (round 6 data, "keep strengthening, I expect a new version")
+- Round 6 (first 10,000 tables) was S004's first real round: **14.31 pts/table, rank 35/111**, vs S001 12.75 in r5. Real-field confirmation of the hybrid.
+- Per-line results and a top-15 comparison drove S005 (STRATEGY §12). Local paired test: +1.90 ± 0.59 pts over S004.
+- Lesson: more than ~15 local matches at once overloads this Mac and decisions time out; run tests with `--decision-ms 50` or fewer processes.
+
 ## 2026-11-12 · user → claude (practice round 5 + "strengthen our plays")
 - Round 5 download added (5,000 tables). It was played by S001 again (VPIP 10.8%, 3.5 bb opens), not S004, and scored 12.75 pts vs 14.4 in r1/r2: the field got tougher.
 - User deploys bots himself by uploading `bot/agent.py`; this Mac has no API key and no build-box SSH. Keep the bot a single file and say clearly when it is ready.

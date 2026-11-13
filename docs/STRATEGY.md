@@ -1,6 +1,7 @@
 # Pittsburgh: the ideal strategy, derived from four practice rounds
 
 Written 2026-11-12 on branch `compute`. Load this file when designing or tuning strategy; it is deliberately long and is **not** in the always-loaded set.
+Sections 0-11 were written from rounds 1-4. **Section 12 has the round-5 and round-6 results (S004 in the real field) and the changes they led to; where it differs from earlier sections, section 12 wins.**
 Every number comes from the four practice-round downloads (4,334,242 hands) unless it says otherwise. Section 9 maps each rule to the code in `bot/agent.py` (S004)
 and section 10 lists what is not built yet.
 
@@ -466,3 +467,68 @@ select street, case when to_call*1.0/(pot-to_call)<0.35 then 'a <0.35' when to_c
 from actions where street>0 and to_call>0 and nraise=1 and n_in=2 and is_us=0 and filler=0 and pot>to_call
 group by 1,2 order by 1,2;
 ```
+
+## 12. Round 6: S004 in the real field, and the S005 tuning
+
+Round 6 (`d44e4147-da50-4cac-8d93-120920759d3e`, first 10,000 tables of the download, 1,498,149 hands) is the first round S004 played. Round 5
+(`b808eec7-42a9-4d04-bb4a-54be58de6102`, 5,000 tables) was played by S001 again. Both are in `data/hh.duckdb` as `r5` and `r6`.
+
+| Round | Bot | Points per table | 1st / 2nd / 3rd % | 7th + 8th % | Median bust hand | Rank |
+|---|---|---:|---|---:|---:|---|
+| r5 | S001 | 12.75 ± 0.22 | 6.1 / 17.6 / 22.1 | 8.5 | 119 | |
+| r6 | S004 | **14.31 ± 0.20** | 17.9 / 11.0 / 10.4 | 24.8 | 90 | 35 of 111 (best 19.63, top decile 16.69, median 12.78) |
+
+S001 fell from 14.4 (r1/r2) to 12.75 (r5), so the field has become tougher; S004 is +1.56 over S001 one round later and +3.0 over S003 (r4). 0 failed decisions.
+
+### 12.1 Where S004's points come from (points per table, round 6)
+| Preflop line | Hands | bb per hand | Points per table | Showdown % |
+|---|---:|---:|---:|---:|
+| Open (not re-raised) | 84,352 | +1.42 | +3.33 | 19 |
+| First-in shove | 80,999 | +0.53 | +2.46 | 31 |
+| Re-shove over an open | 20,755 | +2.26 | +2.42 | 37 |
+| 3-bet (not all-in at first) | 33,959 | +1.30 | +0.72 | 19 |
+| Call a shove | 13,578 | +0.79 | +0.61 | 95 |
+| Raise over limpers | 9,673 | +0.77 | +0.23 | 26 |
+| Flat-call a raise (big blind 3-4 handed, heads-up) | 5,487 | -0.46 | -0.23 | 46 |
+| **Open, then fold to a re-raise** | 18,742 | -3.21 | **-2.24** | 0 |
+| Fold | 708,815 | -0.26 | -6.11 | 0 |
+
+By stage: 8-7 alive +0.40, 6-5 alive +0.80, 4-3 alive +0.41, heads-up +0.21 (S003 in r4: -1.17 / -0.23 / +0.03 / +0.18).
+
+### 12.2 Us against the fifteen best teams of round 6
+| Measure | Top 15 | Us (S004) | Rest of field |
+|---|---|---|---|
+| First-in raise %, 15 bb+, with 1 / 2 / 3 / 4 / 5 / 6 behind | 71 / 47 / 30 / 20 / 16 / 12 | 74 / 51 / 31 / 23 / 17 / 11 | 57 / 46 / 33 / 24 / 20 / 16 |
+| First-in shove %, 6-15 bb, with 1 / 2 / 3 / 4 / 5+ behind | 54 / 30 / 17 / 13 / 10 | 91 / 79 / 60 / 46 / 33 | 41 / 27 / 19 / 13 / 10 |
+| Facing one open at 25 bb or less (not big blind): fold / call / raise % | 74 / 3 / 23 | 83 / 2 / 15 | 82 / 9 / 9 |
+| Facing one open above 25 bb: fold / call / raise % | 88 / 2 / 10 | 87 / 0 / 13 | 86 / 8 / 6 |
+| Call a first-in shove %, to call under 6 / 6-12 / 12-25 / 25+ bb | 42 / 16 / 14 / 15 | 27 / 17 / 14 / 13 | 27 / 13 / 13 / 15 |
+| Opener calls a re-raise all-in % (25 bb or less) | 28 | 19 | 30 |
+| Big blind facing one open, 5+ alive: fold / call / raise % | 57 / 18 / 25 | 83 / 0 / 17 | 67 / 23 / 9 |
+| Bet when checked to, heads-up: flop / turn / river % | 60 / 51 / 42 | 76 / 23 / 25 | 48 / 43 / 41 |
+| Fold to a bet: flop / turn / river % | 45 / 38 / 42 | 38 / 28 / 50 | 39 / 30 / 31 |
+| Raise when facing a postflop bet % | 7.3 | 5.2 | 6.2 |
+| Points gained per 100 hands at 8-7 / 6-5 / 4-3 alive / heads-up | 2.95 / 5.86 / 6.59 / 7.26 | 0.73 / 3.08 / 2.71 / 3.94 | -0.61 / -1.54 / -1.74 / -2.25 |
+
+We already open like the top 15 and shove two to three times as often (each of our shoves still averaged +0.4 to +0.7 bb). The gaps are re-raising opens,
+defending the big blind, calling re-shoves after opening, calling very short shoves, and betting the turn and river when checked to.
+
+### 12.3a What the round-6 numbers changed in S005
+| Finding (round 6) | Number | Change in S005 |
+|---|---|---|
+| Re-shoves over an open earn the most per hand and we make too few | +1.6 to +2.3 bb each at 6-25 bb; we re-raise 15%, the top 15 23% | Re-shove range x1.4 at 25 bb or less. |
+| We fold 81% of the time when our open is re-shoved, and the calls we make win | Opens at 15-25 bb are re-raised 25-28%; our calls earn +2.5 to +3.3 bb; the top 15 call 28% | Call a re-shove by price: top 35 / 24 / 16 / 10% of hands when the price is under 34 / 38 / 42% / above. |
+| Calls of very short shoves are too tight | We call 27% under 6 bb for +0.58 bb each; the top 15 call 42% | Call at least the top 38% under 6 bb. |
+| Calls of 8-15 bb shoves are profitable | +1.16 bb per call at 6-10 bb, +1.79 at 10-15 bb, at the top-15's own frequency | Caps raised slightly: 20% at 8-12 bb, 18% at 12-15 bb (was 16%). |
+| Deep preflop stack-offs lose | 3-bet pots all-in at 40 bb+: -6.36 bb (1,139 hands). Open then all-in at 40 bb+: -8.33 bb. Call a shove at 40 bb+: -2.77 bb; at 25-40 bb: -0.47 | At 40 bb+ continue against a re-raise with the top 2.5% only; call caps 5% at 25-40 bb and 2.5% at 40 bb+. |
+| Our big blind folds too much | We fold 83% at 5+ alive (top 15: 57%). Our 3-bets earn +1.6 to +2.2 bb. Calls cost 0.41 bb (ours, 3-4 alive) and 0.56 bb (top 20, 5+ alive) against 1 bb for a fold | Big blind 3-bets at least 20% (26% at 4 or fewer alive) and may call a single open of 2.7x or less at any table size when nobody else has called. |
+| Deep opens from early and middle seats | +0.53 to +0.84 bb per open with 3-6 behind, at frequencies equal to the top 15 | Multipliers 0.6 / 0.75 nudged to 0.66 / 0.82 only. |
+| First-in shoves | Profitable in every cell, and already far above the top 15 | No change. |
+| Turn and river bets when checked to | We bet 23-25%, the top 15 42-51% | Thin value bet of half the pot heads-up after a check with a pair or better on both boards and top pair+ on one, or trips+ with a pair on the other. |
+| River folds | We fold 50%, the top 15 42%; our calls of 0.33-0.66 pot net +0.78 bb | Margin for calling a 0.33-0.66 pot river bet lowered from +0.08 to +0.05. |
+
+### 12.3 Postflop in round 6 (no change made yet)
+- Flop bets work: heads-up as the preflop raiser we bet 82.5% for +2.78 bb per hand against -1.94 when we check; the bet wins without a showdown 51% of the time. Heads-up as the caller we bet 41% for +1.20 against -1.47.
+- We fold to bets 38% on the flop, 28% on the turn and 50% on the river (top-12: 46 / 39 / 39). River folds cost 11 bb each on average (-1.11 points per table), but the population's calling results (section 3.6) say folding two pair and worse to two-thirds pot is right, so the cost is upstream: turn calls of 0.33-0.66 pot net -2.54 bb per hand and of two-thirds pot or more -4.84 bb.
+- We bet only 23-24% when checked to on the turn and river (top-12: 36-38%). Thin value bets there are the next postflop gain.
+- A measured hand-strength model (section 10 item 4) is being tested separately.

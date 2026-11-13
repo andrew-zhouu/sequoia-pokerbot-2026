@@ -335,7 +335,9 @@ def decide_preflop(state, m):
         frac = OPEN.get(k, 0.12) * (0.8 ** max(0, limpers))
         if alive >= 5 and eff_bb >= 25 and k >= 3:
             # Deep and 5+ handed (S004): the tight S001 made +2.1 pts/table here, the loose S002/S003 lost 1.2-1.5.
-            frac *= 0.6 if alive >= 7 else 0.75
+            # S005: these opens earned +0.5 to +0.8 bb each in round 6 at S004's 0.6 / 0.75, which already matched the
+            # top-15 teams' frequencies (30/20/16/12% with 3/4/5/6 behind): widen only slightly.
+            frac *= 0.66 if alive >= 7 else 0.82
         jam_zone = JAM_LATE if k <= 2 else JAM_EARLY  # Field calls ~20-30% of 8-25 BB shoves.
         if eff_bb <= jam_zone:
             # Tighten against players behind who call shoves often, widen against folders.
@@ -372,11 +374,20 @@ def decide_preflop(state, m):
         width = max(shove_rate, open_rate if raisers == 1 and not committed else 0)
         defend = min(0.85, max(width * (0.6 + 1.2 * odds), 2 * odds - 0.8))
         # S004: field jams are strong. Top teams call 38% under 8bb, 15-17% at 8bb+; we called 32-43% and bled.
+        # S005 (round 6, bb per call): 6-10bb +1.16, 10-15bb +1.79, 15-20bb +0.78, 20-25bb +0.13, 25-40bb -0.47, 40bb+ -2.77.
         risk_bb = min(to_call, my.stack) / bb
         if bk == "HU":  # No ICM heads-up: chip EV.
-            cap = 0.50 if risk_bb < 8 else 0.26 if risk_bb < 25 else 0.10
+            cap = 0.50 if risk_bb < 8 else 0.26 if risk_bb < 25 else 0.10 if risk_bb < 40 else 0.04
         else:
-            cap = 0.40 if risk_bb < 8 else 0.16 if risk_bb < 25 else 0.07
+            cap = (0.40 if risk_bb < 8 else 0.20 if risk_bb < 12 else 0.18 if risk_bb < 15 else 0.16 if risk_bb < 25
+                   else 0.05 if risk_bb < 40 else 0.025)
+            if risk_bb < 6:
+                defend = max(defend, 0.38)  # Top-15 teams call 42% of shoves under 6 bb; we called 27% for +0.58 bb each.
+        if state.seat in raise_seats and risk_bb < 25 and shover is not None and shover.status == "all_in":
+            # We opened and got re-shoved: S004 folded 85% of these, and the 15% it called earned +2.5 to +3.3 bb.
+            # Call by price instead (hands that beat a top-15% re-shoving range often enough).
+            cap = 0.10 if odds > 0.42 else 0.16 if odds > 0.38 else 0.24 if odds > 0.34 else 0.35
+            defend = max(defend, cap)
         defend = min(defend, cap)
         if state.players_remaining == len(state.config.payouts) + 1:
             shortest = min(s.stack + s.bet for s in state.seats if s.status != "busted")
@@ -391,10 +402,18 @@ def decide_preflop(state, m):
                 reraise += (f3 - 0.55) * 0.8 * min(1.0, open_rate / 0.3)
             elif f3 < 0.45:  # Sticky opener: 3-bet for value only, flat more.
                 reraise = defend * 0.2
+        if raisers == 1 and eff_bb <= 25:
+            reraise *= 1.4  # S005: re-shoves earned +1.6 to +2.3 bb each at 6-25 bb; top-15 teams re-raise 23%, we 15%.
+        if raisers == 1 and my.bet >= bb and bk != "HU":
+            # S005: our big-blind 3-bets earned +1.6 to +2.2 bb at a 17-18% frequency; the top 20 teams 3-bet 25-35%.
+            reraise = max(reraise, 0.26 if alive <= 4 else 0.20)
+            defend = max(defend, reraise)
         reraise = min(reraise, defend)
         if bk == "HU":  # Winners 3-bet 37% and fold only 45% heads-up; we folded 63%.
             defend = max(defend, 0.55)
             reraise = max(reraise, 0.30)
+        if raisers >= 2 and eff_bb >= 40:
+            reraise = min(reraise, 0.025)  # S005: deep preflop stack-offs lost 6.4-8.3 bb each in round 6.
     if pct >= 1 - reraise:
         if eff_bb <= 25 or to_call >= 0.3 * mine:
             return jam()
@@ -402,7 +421,11 @@ def decide_preflop(state, m):
     # S004: cold-calling a raise lost 1.6-2.3 bb per hand from every seat at 5+ handed (even the BB, vs 1 bb
     # for folding) and 0.4-0.7 at 3-4 handed. Flat only when facing a shove, heads-up, or in the BB short-handed.
     shove_call = committed or (shover is not None and shover.status == "all_in")
-    can_flat = shove_call or alive <= 2 or (alive <= 4 and my.bet >= bb)
+    # S005: big-blind calls cost 0.41 bb (ours, 3-4 handed) and 0.56 bb (top-20 teams, 5+ handed) against 1 bb for a
+    # fold, so the big blind may also call a single small open at any table size when nobody else has called.
+    bb_call = (my.bet >= bb and raisers == 1 and to_call <= 1.7 * bb
+               and not any(e.kind == "call" for e in state.history))
+    can_flat = shove_call or alive <= 2 or (alive <= 4 and my.bet >= bb) or bb_call
     if pct >= 1 - defend and can_flat:
         return call_or_check(state)
     return fold_or_check(state)
@@ -456,6 +479,10 @@ def decide_postflop(state):
             size = 0.9  # River callers continue 54% vs a pot-size bet: size value up.
         elif strong2 or eq >= (0.66 if opponents == 1 else 0.72):
             size = 0.6
+        elif opponents == 1 and checked and ((hi >= 0.56 and lo >= 0.44) or (hi >= 0.86 and lo >= 0.32)):
+            # S005 thin value after a check: top-15 teams bet 51% of turns and 42% of rivers when checked to, we 23-25%.
+            # A pair or better on both boards with top pair+ on one, or trips+ with a pair on the other.
+            size = 0.5
         if size:
             return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
         return Action.check()
@@ -471,7 +498,7 @@ def decide_postflop(state):
         if bet_frac >= 0.66:  # Callers of 2/3 pot+ lose with two pair and worse; trips is break-even.
             ok = hi >= 0.90 or (hi >= 0.86 and lo >= 0.44) or (strong2 and odds <= 0.22)
         elif bet_frac >= 0.33:
-            ok = hi >= 0.56 and eq >= odds + 0.08
+            ok = hi >= 0.56 and eq >= odds + 0.05  # S005: our river fold was 50% against 42% for the top 15.
         else:
             ok = hi >= 0.56 or eq >= odds + 0.04
     elif street == 4:

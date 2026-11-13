@@ -1,6 +1,8 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-12 | claude | bot | S005: S004 tuned on its round-6 results (re-shoves, re-shove calls, big blind, short-shove calls, deep stack-off guard, thin value) | Paired +1.90 ± 0.59 pts vs S004 over 1,200 tables
+2026-11-12 | claude | docs | STRATEGY §12: rounds 5-6 (S004 real field 14.31 pts, rank 35/111), top-15 comparison; round 6 loaded | User sent round 6 and asked for a stronger version
 2026-11-12 | claude | docs | STRATEGY.md: data-backed ideal strategy + field model; AGENTS/EVAL/DIRECTIVES/COMMS updated | User asked for an extensive strategy document for the teammate
 2026-11-12 | claude | tools | hh_load.sh append mode; upload_local.sh (upload without the build box); round 5 loaded | r5 was played by S001: 12.75 pts (field tougher)
 2026-11-12 | claude | bot | S004 hybrid: tight deep 5+ handed, no cold-calls, capped jam-calls, jam<=15bb, fold to turn/river pressure | 250 tables matched seed: S004 14.52 vs v3b 9.08 vs v1 13.96 pts, 0 fails

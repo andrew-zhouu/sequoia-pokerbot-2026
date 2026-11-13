@@ -7,4 +7,6 @@ Status: `idea` → `wip` → `tested` → `live` (currently uploaded) | `dead`.
 |---|---|---|---|---|---|
 | S000 | starter check/fold | tested-by-design | n/a | n/a | Placeholder that only plays legally. Baseline floor. |
 | S001 | Andrew baseline | tested | not logged | not logged | First real bot (submission 2ebb3aca). Superseded by S002. |
-| S002 | Andrew v2 push/fold | **live** | not logged | not logged | Table-size ranges, ≤15 bb push/fold, pot-odds defense (submission 753c68d0). |
+| S002 | Andrew v2 push/fold | tested | not logged | not logged | Table-size ranges, ≤15 bb push/fold, pot-odds defense (submission 753c68d0). Superseded by S003. |
+| S003 | Andrew v3b opponent tracking | tested (superseded by S004) | not logged | not logged | Per-seat preflop stats in memory + field priors (round 13b7f112), range-based shove calls (submission 9771cf39). |
+| S004 | Data-driven hybrid | **live candidate** | 14.52 (own-versions mix, 250) | 284 | Tight deep 5+ handed, no cold-calls, capped jam-calls, postflop fold discipline. +5.4 pts over S003 on matched seeds. |

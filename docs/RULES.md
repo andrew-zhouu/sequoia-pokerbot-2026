@@ -80,4 +80,5 @@ Unknowns go in `docs/DIRECTIVES.md` → Open questions.
 - `poker-agent check bot/agent.py` · `poker-agent pack <dir> out.zip` · `replay <file>`.
 - `poker-agent play A B C ...` seats **one bot per folder (2–10)**. Three folders = 3-handed, where every place pays: **not representative**.
   **Repeat folders to fill 8 seats.** Prints JSON on stdout (avg points, places, failed decisions per seat). `--seed` replays the randomness.
-- Ours: `bench/latency.py`, `bench/compare.sh` (matched-seed 8-seat), `bench/h2h.sh` (4v4), `tools/upload_bot.sh`.
+- Ours: `bench/latency.py`, `bench/compare.sh` (matched-seed 8-seat), `bench/h2h.sh` (4v4), `bench/mix.sh` (vs realistic mix), `bench/analyze.py` + `bench/field.py`
+  (round-download summaries), `tools/upload_bot.sh`. Real data so far: practice round 13b7f112 (2,500 tables) on the build box.

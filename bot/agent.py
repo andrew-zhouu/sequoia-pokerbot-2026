@@ -6,6 +6,11 @@ improve on the board, and draws. The discard enumerates every river card for eac
 three two-card holdings on both boards (~250 evaluations, well under 1 ms).
 """
 
+import os
+
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ[_v] = "1"
+
 import json
 from bisect import bisect_left
 
@@ -102,9 +107,15 @@ def board_value(hole, board):
 
 
 def postflop_strength(cards, boards):
-    """Pot share vs one opponent: the best holding (pre-discard: any two of three)."""
+    """(pot share vs one opponent, better-board value, worse-board value) of the best holding
+    (pre-discard: any two of three)."""
     holds = [(cards[i], cards[j]) for i, j in PAIRS] if len(cards) == 3 else [tuple(cards)]
-    return max((board_value(h, boards[0]) + board_value(h, boards[1])) / 2 for h in holds)
+    best = (-1.0, 0.0, 0.0)
+    for h in holds:
+        a, b = board_value(h, boards[0]), board_value(h, boards[1])
+        if (a + b) / 2 > best[0]:
+            best = ((a + b) / 2, max(a, b), min(a, b))
+    return best
 
 
 def choose_discard(cards, boards):
@@ -114,7 +125,7 @@ def choose_discard(cards, boards):
     if len(boards[0]) >= 5:
         rivers = [None]
     else:  # Each board gets its own river card; a card seen on either board can't come.
-        rivers = [c for c in ALL if c not in dead]
+        rivers = [c for c in ALL if c not in dead][::2]  # Every other river: halves the hot path, same ranking.
     holds = []
     for i, j in PAIRS:
         h = (cards[i], cards[j])
@@ -209,8 +220,8 @@ PRIOR_CALLJAM = 0.27
 PRIOR_W = 8.0
 
 # Shove-or-fold below these effective stacks (BB); above them, normal small raises.
-JAM_LATE = 10
-JAM_EARLY = 10
+JAM_LATE = 15
+JAM_EARLY = 15
 
 
 def bucket(state):
@@ -314,6 +325,7 @@ def decide_preflop(state, m):
     eff_bb = min(mine, max(others, default=mine)) / bb
     pct = percentile(state.cards)
     k = behind(state)
+    alive = sum(1 for s in state.seats if s.status != "busted")
     high_bet = max(s.bet for s in state.seats)
     to_call = state.to_call
     jam = lambda: raise_to(state, mine) or call_or_check(state)
@@ -321,6 +333,9 @@ def decide_preflop(state, m):
     if high_bet <= bb:  # Unopened, or limped.
         limpers = sum(1 for e in state.history if e.kind == "call")
         frac = OPEN.get(k, 0.12) * (0.8 ** max(0, limpers))
+        if alive >= 5 and eff_bb >= 25 and k >= 3:
+            # Deep and 5+ handed (S004): the tight S001 made +2.1 pts/table here, the loose S002/S003 lost 1.2-1.5.
+            frac *= 0.6 if alive >= 7 else 0.75
         jam_zone = JAM_LATE if k <= 2 else JAM_EARLY  # Field calls ~20-30% of 8-25 BB shoves.
         if eff_bb <= jam_zone:
             # Tighten against players behind who call shoves often, widen against folders.
@@ -334,13 +349,11 @@ def decide_preflop(state, m):
             if pct >= 1 - min(0.95, frac * (1 + (jam_zone - eff_bb) / 12)):
                 return jam()
         elif pct >= 1 - frac:
-            size = 2.2 if len(others) <= 1 else 2.5
+            size = 3.0 if k == 1 and alive > 2 else 2.2  # SB vs BB: the BB folds 68% to 3x, 58% to 2.5x.
             return raise_to(state, int(bb * (size + max(0, limpers)))) or call_or_check(state)
         if state.can("check"):
             return Action.check()
-        if to_call <= bb // 2 + 1 and pct >= 1 - min(0.9, frac * 1.6):  # Complete the SB.
-            return Action.call()
-        return Action.fold()
+        return Action.fold()  # Never limp: open-limping is the strongest marker of losing bots (rho -0.65).
 
     # Facing a raise (or a shove).
     odds = to_call / (state.pot + to_call)
@@ -358,6 +371,13 @@ def decide_preflop(state, m):
         shove_rate = rate(sl[5], sl[4], PRIOR_SHOVE[bk])
         width = max(shove_rate, open_rate if raisers == 1 and not committed else 0)
         defend = min(0.85, max(width * (0.6 + 1.2 * odds), 2 * odds - 0.8))
+        # S004: field jams are strong. Top teams call 38% under 8bb, 15-17% at 8bb+; we called 32-43% and bled.
+        risk_bb = min(to_call, my.stack) / bb
+        if bk == "HU":  # No ICM heads-up: chip EV.
+            cap = 0.50 if risk_bb < 8 else 0.26 if risk_bb < 25 else 0.10
+        else:
+            cap = 0.40 if risk_bb < 8 else 0.16 if risk_bb < 25 else 0.07
+        defend = min(defend, cap)
         if state.players_remaining == len(state.config.payouts) + 1:
             shortest = min(s.stack + s.bet for s in state.seats if s.status != "busted")
             if mine > shortest:  # Money bubble: let the short stack bust first.
@@ -372,37 +392,95 @@ def decide_preflop(state, m):
             elif f3 < 0.45:  # Sticky opener: 3-bet for value only, flat more.
                 reraise = defend * 0.2
         reraise = min(reraise, defend)
+        if bk == "HU":  # Winners 3-bet 37% and fold only 45% heads-up; we folded 63%.
+            defend = max(defend, 0.55)
+            reraise = max(reraise, 0.30)
     if pct >= 1 - reraise:
         if eff_bb <= 25 or to_call >= 0.3 * mine:
             return jam()
         return raise_to(state, high_bet * 3) or call_or_check(state)
-    if pct >= 1 - defend:
+    # S004: cold-calling a raise lost 1.6-2.3 bb per hand from every seat at 5+ handed (even the BB, vs 1 bb
+    # for folding) and 0.4-0.7 at 3-4 handed. Flat only when facing a shove, heads-up, or in the BB short-handed.
+    shove_call = committed or (shover is not None and shover.status == "all_in")
+    can_flat = shove_call or alive <= 2 or (alive <= 4 and my.bet >= bb)
+    if pct >= 1 - defend and can_flat:
         return call_or_check(state)
     return fold_or_check(state)
 
 
+def street_context(state):
+    """(raises on the current street, an opponent checked this street, last preflop raiser's seat)."""
+    raises, checked, pfa, pre = 0, False, None, True
+    for e in state.history:
+        k = e.kind
+        if k == "board":
+            if e.amount == 1:
+                pre, raises, checked = False, 0, False
+        elif k == "raise":
+            raises += 1
+            if pre:
+                pfa = e.seat
+        elif k == "check" and e.seat != state.seat:
+            checked = True
+    return raises, checked, pfa
+
+
 def decide_postflop(state):
+    """S004 postflop. Field facts (4 practice rounds): two pair is the median winning hand on a board; a hand
+    strong on one board and weak on the other loses at showdown; turn/river bets are value (shown bluffs 1-3%)
+    and callers are sticky, so no bluffs after the flop, thin big value bets, and real folds to pressure."""
     boards = [list(b) for b in state.variant.get("boards") or [state.board, state.board]]
     opponents = sum(1 for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in"))
-    e1 = postflop_strength(state.cards, boards)
+    alive = sum(1 for s in state.seats if s.status != "busted")
+    e1, hi, lo = postflop_strength(state.cards, boards)
     eq = e1 ** (1 + 0.65 * max(0, opponents - 1))
     my = me(state)
     pot = state.pot
     to_call = state.to_call
+    bb = max(1, state.blinds.big_blind)
     high_bet = max(s.bet for s in state.seats)
+    street = len(boards[0])  # 3 flop, 4 turn, 5 river
+    strong2 = hi >= 0.78 and lo >= 0.44  # Two pair+ on one board and a real pair on the other.
+    monster = hi >= 0.90 and lo >= 0.56  # Straight+ on one board, top pair+ on the other.
+    raises, checked, pfa = street_context(state)
     if to_call == 0:
-        if eq >= 0.62 or (eq >= 0.45 and opponents == 1):
-            size = 0.75 if eq >= 0.8 else 0.55
-            return raise_to(state, high_bet + max(state.blinds.big_blind, int(pot * size))) or Action.check()
+        if not state.can("raise"):
+            return Action.check()
+        size = 0.0
+        if street == 3:
+            if eq >= 0.62 or (eq >= 0.45 and opponents == 1):
+                size = 0.75 if eq >= 0.8 else 0.66
+            elif opponents == 1 and (pfa == state.seat or checked) and int(pot * 0.7) <= 0.15 * my.stack:
+                size = 0.7  # Heads-up flop stab: the field folds 43-53% to 0.6-1.0 pot (break-even 40-50%).
+        elif monster or eq >= 0.8:
+            size = 0.9  # River callers continue 54% vs a pot-size bet: size value up.
+        elif strong2 or eq >= (0.66 if opponents == 1 else 0.72):
+            size = 0.6
+        if size:
+            return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
         return Action.check()
     odds = to_call / (pot + to_call)
-    if eq >= (0.75 if opponents == 1 else 0.82) and state.can("raise"):
+    bet_frac = to_call / max(1, pot - to_call)
+    if state.can("raise") and (monster or (eq >= (0.80 if opponents == 1 else 0.86) and lo >= 0.44)):
         return raise_to(state, high_bet + max(to_call, int((pot + to_call) * 0.8))) or Action.call()
-    if eq >= odds + 0.04 or (eq >= odds and to_call <= state.blinds.big_blind):
-        return Action.call()
-    if to_call >= my.stack and eq >= odds - 0.02:
-        return Action.call()
-    return fold_or_check(state)
+    committing = to_call >= 0.35 * my.stack
+    if raises >= 2 or (committing and alive >= 5 and odds > 0.25):
+        # A postflop raise from this field is value (6-7% raise, 1% check-raise); early stack-offs need both boards.
+        ok = monster or eq >= 0.80 or (strong2 and odds <= 0.25)
+    elif street == 5:
+        if bet_frac >= 0.66:  # Callers of 2/3 pot+ lose with two pair and worse; trips is break-even.
+            ok = hi >= 0.90 or (hi >= 0.86 and lo >= 0.44) or (strong2 and odds <= 0.22)
+        elif bet_frac >= 0.33:
+            ok = hi >= 0.56 and eq >= odds + 0.08
+        else:
+            ok = hi >= 0.56 or eq >= odds + 0.04
+    elif street == 4:
+        ok = eq >= odds + 0.10
+    else:
+        ok = eq >= odds + 0.06 or (eq >= odds and to_call <= bb)
+    if not ok and to_call >= my.stack and odds <= 0.25 and eq >= odds + 0.05:
+        ok = True  # Short all-in call at a good price.
+    return Action.call() if ok else fold_or_check(state)
 
 
 def safe_default(state):

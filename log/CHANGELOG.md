@@ -1,6 +1,10 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-12 | claude | bot | S004 hybrid: tight deep 5+ handed, no cold-calls, capped jam-calls, jam<=15bb, fold to turn/river pressure | 250 tables matched seed: S004 14.52 vs v3b 9.08 vs v1 13.96 pts, 0 fails
+2026-11-12 | claude | tools | hh_etl.py + hh_load.sh (rounds -> DuckDB), build_preflop.py (3-card equity table) | 4 rounds, 4.33M hands analysed in data/hh.duckdb (gitignored)
+2026-11-12 | claude | strategies | S003 entry for Andrew's v3b (live); S002 → superseded; RULES lists new bench tools | Keep strategy index current
+2026-11-12 | andrew | bot | v3b: per-opponent tracking, field priors, range-based shove calls (e16e08b, active 9771cf39) | Logged retroactively by claude
 2026-11-12 | claude | docs | EVAL sim-harness pitfalls; S002 latency estimates (discard ~328 eval7 calls) | Feasibility review (4-agent workflow)
 2026-11-12 | claude | docs | EVAL: data-budget section (what 10k real hands can and can't support) | User: 10k+ hands incoming
 2026-11-12 | claude | docs | RULES/AGENTS/EVAL updated from official page; S001/S002 strategy stubs added | Scoring, no-bank upload test, legality, runtime facts

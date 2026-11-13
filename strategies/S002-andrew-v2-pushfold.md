@@ -1,5 +1,5 @@
 # S002 — Andrew v2: table-size-aware ranges + push/fold
-Status: live | Author: Andrew | Created: 2026-11-12 | Code: `bot/agent.py` @ ce793cb (submission 753c68d0) | Parent: S001
+Status: tested (superseded by S003) | Author: Andrew | Created: 2026-11-12 | Code: `bot/agent.py` @ ce793cb (submission 753c68d0) | Parent: S001
 
 ## Hypothesis
 Preflop ranges that tighten or widen with players left, ≤15 bb push/fold, and pot-odds defense beat S001. (Doc stub written from the commit message: Andrew to fill in the details.)

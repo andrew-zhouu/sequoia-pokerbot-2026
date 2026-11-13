@@ -260,12 +260,11 @@ def update_stats(m, state):
         elif kind == "stack" and e.seat is not None:
             stacks[str(e.seat)] = e.amount
         elif p and not p["pre"] and kind == "board" and e.amount == 1:
-            p["fl"] = p.get("fl", 0) + 1  # Street count after the flop (S006).
+            p["fl"] = p.get("fl", 0) + 1
             p["fb"] = 0
             p["fr"] = []
         elif p and not p["pre"] and p.get("fl") == 1 and kind in ("fold", "call", "raise", "check") and e.seat is not None:
-            # S006: flop fold-to-bet per seat: the first response of each seat facing a flop bet.
-            s = str(e.seat)
+            s = str(e.seat)  # S006C: each seat's first response to a flop bet
             st = stats.setdefault(s, [0] * 10)
             if len(st) < 10:
                 st.extend([0] * (10 - len(st)))
@@ -473,9 +472,9 @@ def decide_postflop(state, m=None):
             if eq >= 0.62 or (eq >= 0.45 and opponents == 1):
                 size = 0.75 if eq >= 0.8 else 0.66
             elif opponents == 1 and (pfa == state.seat or checked) and int(pot * 0.5) <= 0.15 * my.stack:
-                # S006: stab 0.5 pot (S004 round: 43.2% folds at 1/3-2/3 pot vs 37% break-even, n=6,964;
-                # 47.9% at 2/3-1 pot vs 47%). Skip opponents who rarely fold to flop bets.
-                opp = next((s.seat for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in")), None)
+                # S006C: 0.5 pot. Observational: S004's round saw 43.2% folds at 1/3-2/3 pot (n=6,964) vs a 37%
+                # break-even and 47.9% at 2/3-1 pot vs 47%. Skip opponents who rarely fold to flop bets.
+                opp = next((x.seat for x in state.seats if x.seat != state.seat and x.status in ("active", "all_in")), None)
                 fold_rate = 0.43
                 if m is not None and opp is not None:
                     so = seat_stat(m, opp)
@@ -487,8 +486,8 @@ def decide_postflop(state, m=None):
         elif strong2 or eq >= (0.66 if opponents == 1 else 0.72):
             size = 0.6
         elif street == 5 and opponents == 1 and hi >= 0.78:
-            # S006: S004 checked two pair / straight+ on one board through 1,519 / 945 times (+6.9 / +8.6 bb)
-            # vs +12.9 / +20.2 bb when it bet them; field river callers continue 54%.
+            # S006B (observational): S004 checked two pair / straight+ on one board through 1,519 / 945 times;
+            # when it bet these it realized about twice the check-through value.
             size = 0.5
         if size:
             return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
@@ -501,10 +500,13 @@ def decide_postflop(state, m=None):
     if raises >= 2 or (committing and alive >= 5 and odds > 0.25):
         # A postflop raise from this field is value (6-7% raise, 1% check-raise); early stack-offs need both boards.
         ok = monster or eq >= 0.80 or (strong2 and odds <= 0.25)
-    elif street == 5 and opponents == 1 and (lo >= 0.78 or (hi >= 0.78 and lo >= 0.56 and bet_frac <= 1.05)
-                                              or (hi >= 0.90 and lo >= 0.44 and bet_frac <= 1.05)):
-        # S006: heads-up river calls with two pair+ on both boards won 85-88% (+12 to +22 bb per call) yet
-        # S004 folded them 425 times; two pair + top pair and straight+ with a pair similar up to pot size.
+    elif street == 5 and opponents == 1 and (
+            (lo >= 0.78 and bet_frac <= 1.05)                      # two pair+ on both boards, up to pot
+            or (hi >= 0.90 and lo >= 0.78)                         # straight+ and two pair+: any size
+            or (hi >= 0.78 and lo >= 0.56 and bet_frac <= 1.05)    # two pair + top pair, up to pot
+            or (hi >= 0.90 and lo >= 0.44 and bet_frac <= 1.05)):  # straight+ with a pair, up to pot
+        # S006A: heads-up river calls with two pair+ on both boards won 85-88% at <= pot (n=522). Overbets
+        # (n=7 observed) keep S004's rule unless we hold straight+ and two pair+.
         ok = True
     elif street == 5:
         if bet_frac >= 0.66:  # Callers of 2/3 pot+ lose with two pair and worse; trips is break-even.

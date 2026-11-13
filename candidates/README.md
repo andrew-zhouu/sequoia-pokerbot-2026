@@ -2,4 +2,7 @@
 
 - bot/agent.py: S004 unchanged (control, = origin/compute 29660e8)
 - S005: re-shove over single opens at 8-30bb (preflop only)
-- S006: targeted postflop from decision-level evidence: river calls with two-board strength, HU river value bets with one-board two pair+/straight+, 0.5-pot flop stabs only vs opponents who fold to flop bets (postflop only). Replaces a withdrawn blanket bet-or-fold draft.
+- S006A: river calls with two-board strength; above pot only with straight+ and two pair+ (postflop river only)
+- S006B: heads-up river value bets with two pair+/straight+ on one board (observational evidence)
+- S006C: 0.5-pot heads-up flop stabs, skipped vs opponents who rarely fold to flop bets (observational evidence)
+- S006: A+B+C combined. Built by bench/build_s006.py from bot/agent.py (S004).

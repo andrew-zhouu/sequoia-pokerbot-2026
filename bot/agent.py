@@ -488,6 +488,29 @@ def decide_postflop(state):
     return fold_or_check(state)
 
 
+# ---------------------------------------------------------------- v5 targeted preflop spots
+# At 3-6 players, use the range-based logic only in two spots; v1 everywhere else.
+V5_STEAL = True   # Unopened, no limpers, button or small blind (<= 2 players behind).
+V5_DEFEND = False  # Big blind facing one small raise (<= 3 BB) that doesn't commit us.
+
+
+def v5_spot(state):
+    alive = sum(1 for s in state.seats if s.status != "busted")
+    if not 3 <= alive <= 6:
+        return False
+    bb = max(1, state.blinds.big_blind)
+    high = max(s.bet for s in state.seats)
+    hist = state.history
+    if V5_STEAL and high <= bb and not any(e.kind == "call" for e in hist) and 1 <= behind(state) <= 2:
+        return True
+    if V5_DEFEND and sum(1 for e in hist if e.kind == "raise") == 1:
+        mine = me(state)
+        is_bb = any(e.kind == "blind" and e.seat == state.seat and e.amount >= bb for e in hist)
+        if is_bb and high <= 3 * bb and state.to_call < 0.3 * (mine.stack + mine.bet):
+            return True
+    return False
+
+
 def safe_default(state):
     if state.phase == "discard":
         return Action("discard", cards=(0,))
@@ -502,9 +525,9 @@ def decide(state, m):
         first = state.legal_actions[0]
         return Action(first.kind, first.min_amount)
     if not state.board:
-        if bucket(state) not in ('HU',):  # Full tables: v1's proven tight ranges.
-            return decide_preflop_v1(state)
-        return decide_preflop(state, m)
+        if bucket(state) == "HU" or v5_spot(state):
+            return decide_preflop(state, m)
+        return decide_preflop_v1(state)  # Elsewhere: v1's proven tight ranges.
     return decide_postflop(state)
 
 

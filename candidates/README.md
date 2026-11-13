@@ -6,3 +6,5 @@
 - S006B: heads-up river value bets with two pair+/straight+ on one board (observational evidence)
 - S006C: 0.5-pot heads-up flop stabs, skipped vs opponents who rarely fold to flop bets (observational evidence)
 - S006: A+B+C combined. Built by bench/build_s006.py from bot/agent.py (S004).
+
+Active since 2026-11-13 ~01:20 UTC: S006 (submission a21780d1). Fallback: S004 (667be1ef).

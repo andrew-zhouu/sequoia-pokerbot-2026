@@ -45,9 +45,15 @@ echo "   check passed, sha256 $LOCAL_SHA"
 scp -q "$HOST:work/$REMOTE" "$WORK/$NAME"
 
 echo "== Uploading $NAME ($(wc -c < "$WORK/$NAME") bytes)"
-CODE=$(api -X POST -H "Content-Type: application/octet-stream" -H "X-Poker-Glyphs: default" \
-  --data-binary @"$WORK/$NAME" -o "$WORK/upload.json" -w '%{http_code}' \
-  "$SITE/teams/$TEAM/submissions?filename=$NAME")
+for attempt in 1 2 3 4; do
+  CODE=$(api -X POST -H "Content-Type: application/octet-stream" -H "X-Poker-Glyphs: default" \
+    --data-binary @"$WORK/$NAME" -o "$WORK/upload.json" -w '%{http_code}' \
+    "$SITE/teams/$TEAM/submissions?filename=$NAME")
+  [[ "$CODE" == 429 ]] || break
+  WAIT=$(grep -oE 'again in [0-9]+' "$WORK/upload.json" | grep -oE '[0-9]+' || echo 30)
+  echo "   rate limited; retrying in $((WAIT + 2))s"
+  sleep $((WAIT + 2))
+done
 if [[ "$CODE" != 2* ]]; then
   echo "Upload failed (HTTP $CODE):" >&2; cat "$WORK/upload.json" >&2; echo >&2; exit 1
 fi

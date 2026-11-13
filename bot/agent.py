@@ -380,6 +380,42 @@ def decide_preflop(state, m):
         return call_or_check(state)
     return fold_or_check(state)
 
+def decide_preflop_v1(state):
+    bb = max(1, state.blinds.big_blind)
+    my = me(state)
+    stack_bb = (my.stack + my.bet) / bb
+    score = preflop_score(state.cards)
+    pos = position(state)
+    high_bet = max(s.bet for s in state.seats)
+    facing_raise = high_bet > bb
+    to_call = state.to_call
+    open_th = 13.5 - 3.0 * pos  # Three cards: everyone is stronger, so tighter than hold'em.
+    if stack_bb <= 12:  # Push or fold.
+        jam_th = (12.5 if facing_raise else 10.5 - 2.5 * pos) - (12 - stack_bb) * 0.25
+        if score >= jam_th:
+            return raise_to(state, my.stack + my.bet) or call_or_check(state)
+        return fold_or_check(state)
+    if not facing_raise:
+        if score >= open_th:
+            limpers = sum(1 for s in state.seats if s.bet == bb and s.seat != state.seat)
+            return raise_to(state, bb * (2.5 + limpers)) or call_or_check(state)
+        if state.can("check"):
+            return Action.check()
+        if score >= open_th - 2 and to_call <= bb // 2 + 1:  # Complete the small blind.
+            return Action.call()
+        return Action.fold()
+    raise_bb = high_bet / bb
+    if score >= 19.5 or (score >= 17 and raise_bb <= 4):
+        if stack_bb <= 30:
+            return raise_to(state, my.stack + my.bet) or call_or_check(state)
+        return raise_to(state, high_bet * 3) or call_or_check(state)
+    odds = to_call / (state.pot + to_call)
+    call_th = 15.5 - 2 * pos + 4 * odds + (0 if raise_bb <= 4 else 2)
+    if score >= call_th and to_call <= 0.25 * (my.stack + my.bet):
+        return call_or_check(state)
+    return fold_or_check(state)
+
+
 
 def decide_postflop(state):
     boards = [list(b) for b in state.variant.get("boards") or [state.board, state.board]]
@@ -419,6 +455,8 @@ def decide(state, m):
         first = state.legal_actions[0]
         return Action(first.kind, first.min_amount)
     if not state.board:
+        if bucket(state) not in ('HU',):  # Full tables: v1's proven tight ranges.
+            return decide_preflop_v1(state)
         return decide_preflop(state, m)
     return decide_postflop(state)
 

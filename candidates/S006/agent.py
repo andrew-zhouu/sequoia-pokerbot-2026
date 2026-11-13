@@ -256,15 +256,36 @@ def update_stats(m, state):
     for e in state.events:
         kind = e.kind
         if kind == "hand":
-            p = {"pre": 1, "r": [], "a": [], "j": None, "cj": [], "f3": 0}
+            p = {"pre": 1, "r": [], "a": [], "j": None, "cj": [], "f3": 0, "fl": 0, "fb": 0, "fr": []}
         elif kind == "stack" and e.seat is not None:
             stacks[str(e.seat)] = e.amount
+        elif p and not p["pre"] and kind == "board" and e.amount == 1:
+            p["fl"] = p.get("fl", 0) + 1  # Street count after the flop (S006).
+            p["fb"] = 0
+            p["fr"] = []
+        elif p and not p["pre"] and p.get("fl") == 1 and kind in ("fold", "call", "raise", "check") and e.seat is not None:
+            # S006: flop fold-to-bet per seat: the first response of each seat facing a flop bet.
+            s = str(e.seat)
+            st = stats.setdefault(s, [0] * 10)
+            if len(st) < 10:
+                st.extend([0] * (10 - len(st)))
+            if p.get("fb") and s not in p.get("fr", []) and kind in ("fold", "call", "raise"):
+                p["fr"].append(s)
+                st[8] += 1
+                st[9] += kind == "fold"
+            if kind == "raise":
+                p["fb"] = 1
         elif p and p["pre"]:
             if kind == "board":
                 p["pre"] = 0
+                p["fl"] = 1
+                p["fb"] = 0
+                p["fr"] = []
             elif kind in ("fold", "check", "call", "raise") and e.seat is not None:
                 s = str(e.seat)
-                st = stats.setdefault(s, [0] * 8)
+                st = stats.setdefault(s, [0] * 10)
+                if len(st) < 10:
+                    st.extend([0] * (10 - len(st)))
                 if s not in p["a"]:
                     p["a"].append(s)
                     st[4] += 1
@@ -288,7 +309,8 @@ def update_stats(m, state):
 
 
 def seat_stat(m, seat):
-    return m["s"].get(str(seat), [0] * 8)
+    st = m["s"].get(str(seat), [0] * 10)
+    return st + [0] * (10 - len(st))
 
 
 # ---------------------------------------------------------------- actions
@@ -425,18 +447,13 @@ def street_context(state):
     return raises, checked, pfa
 
 
-def decide_postflop(state):
-    """S006: initiative postflop -- bet or fold, built on S004's per-board values.
-
-    Evidence (S004 scored round d44e4147, 2,975 tables, ICM points): showdowns after we bet earned
-    +1.28 per hand and pots won without showdown +0.11, while investing and then folding lost
-    -1.3 to -3.6 per hand (called then folded later -3.00, n=910; bet then folded to a raise -2.69,
-    n=1,007) and calling down lost -0.81. Top-12 teams make 2.55 bets/raises per call (us 1.28) and
-    fold 39% to turn/river bets (us 15%); the field's turn/river bets and raises are value.
-    So: continue only with hands that can stand pressure on BOTH boards, never call a bet we would
-    fold to next street, value bet those hands, stab heads-up, and otherwise check/fold."""
+def decide_postflop(state, m=None):
+    """S004 postflop. Field facts (4 practice rounds): two pair is the median winning hand on a board; a hand
+    strong on one board and weak on the other loses at showdown; turn/river bets are value (shown bluffs 1-3%)
+    and callers are sticky, so no bluffs after the flop, thin big value bets, and real folds to pressure."""
     boards = [list(b) for b in state.variant.get("boards") or [state.board, state.board]]
     opponents = sum(1 for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in"))
+    alive = sum(1 for s in state.seats if s.status != "busted")
     e1, hi, lo = postflop_strength(state.cards, boards)
     eq = e1 ** (1 + 0.65 * max(0, opponents - 1))
     my = me(state)
@@ -445,43 +462,61 @@ def decide_postflop(state):
     bb = max(1, state.blinds.big_blind)
     high_bet = max(s.bet for s in state.seats)
     street = len(boards[0])  # 3 flop, 4 turn, 5 river
-    multi = opponents >= 2
+    strong2 = hi >= 0.78 and lo >= 0.44  # Two pair+ on one board and a real pair on the other.
+    monster = hi >= 0.90 and lo >= 0.56  # Straight+ on one board, top pair+ on the other.
     raises, checked, pfa = street_context(state)
-
-    # Double-board tiers (made_value scale: top pair ~0.56-0.68, two pair 0.78, trips 0.86, straight 0.90).
-    commit = (hi >= 0.90 and lo >= 0.56) or lo >= 0.78 or (hi >= 0.86 and lo >= 0.68)
-    strong = commit or (hi >= 0.78 and lo >= 0.56) or (hi >= 0.86 and lo >= 0.44)
-    if multi:  # Multiway: one more step of strength for the same label.
-        strong = commit or (hi >= 0.86 and lo >= 0.56)
-    # Flop only: a hand that can take a turn bet (pair+ on the weaker board) or a real two-board draw.
-    flop_continue = street == 3 and (lo >= 0.56 or (lo >= 0.44 and hi >= 0.78) or (eq >= 0.55 and not multi))
-
     if to_call == 0:
         if not state.can("raise"):
             return Action.check()
         size = 0.0
-        if commit:
-            size = 0.85
-        elif strong:
-            size = 0.7
-        elif street == 3 and not multi and (pfa == state.seat or checked) and eq >= 0.30:
-            size = 0.6  # Heads-up flop stab (field folds 43-53% to 0.6-1.0 pot; break-even 37.5% at 0.6).
+        if street == 3:
+            if eq >= 0.62 or (eq >= 0.45 and opponents == 1):
+                size = 0.75 if eq >= 0.8 else 0.66
+            elif opponents == 1 and (pfa == state.seat or checked) and int(pot * 0.5) <= 0.15 * my.stack:
+                # S006: stab 0.5 pot (S004 round: 43.2% folds at 1/3-2/3 pot vs 37% break-even, n=6,964;
+                # 47.9% at 2/3-1 pot vs 47%). Skip opponents who rarely fold to flop bets.
+                opp = next((s.seat for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in")), None)
+                fold_rate = 0.43
+                if m is not None and opp is not None:
+                    so = seat_stat(m, opp)
+                    fold_rate = rate(so[9], so[8], 0.43)
+                if fold_rate >= 0.33:
+                    size = 0.5
+        elif monster or eq >= 0.8:
+            size = 0.9  # River callers continue 54% vs a pot-size bet: size value up.
+        elif strong2 or eq >= (0.66 if opponents == 1 else 0.72):
+            size = 0.6
+        elif street == 5 and opponents == 1 and hi >= 0.78:
+            # S006: S004 checked two pair / straight+ on one board through 1,519 / 945 times (+6.9 / +8.6 bb)
+            # vs +12.9 / +20.2 bb when it bet them; field river callers continue 54%.
+            size = 0.5
         if size:
             return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
         return Action.check()
-
     odds = to_call / (pot + to_call)
     bet_frac = to_call / max(1, pot - to_call)
-    if commit and state.can("raise"):
+    if state.can("raise") and (monster or (eq >= (0.80 if opponents == 1 else 0.86) and lo >= 0.44)):
         return raise_to(state, high_bet + max(to_call, int((pot + to_call) * 0.8))) or Action.call()
-    if raises >= 2:  # Facing a raise: the field's postflop raises are value. Commit hands only.
-        ok = commit
-    elif street == 3:
-        ok = strong or (flop_continue and bet_frac <= 0.75)
+    committing = to_call >= 0.35 * my.stack
+    if raises >= 2 or (committing and alive >= 5 and odds > 0.25):
+        # A postflop raise from this field is value (6-7% raise, 1% check-raise); early stack-offs need both boards.
+        ok = monster or eq >= 0.80 or (strong2 and odds <= 0.25)
+    elif street == 5 and opponents == 1 and (lo >= 0.78 or (hi >= 0.78 and lo >= 0.56 and bet_frac <= 1.05)
+                                              or (hi >= 0.90 and lo >= 0.44 and bet_frac <= 1.05)):
+        # S006: heads-up river calls with two pair+ on both boards won 85-88% (+12 to +22 bb per call) yet
+        # S004 folded them 425 times; two pair + top pair and straight+ with a pair similar up to pot size.
+        ok = True
+    elif street == 5:
+        if bet_frac >= 0.66:  # Callers of 2/3 pot+ lose with two pair and worse; trips is break-even.
+            ok = hi >= 0.90 or (hi >= 0.86 and lo >= 0.44) or (strong2 and odds <= 0.22)
+        elif bet_frac >= 0.33:
+            ok = hi >= 0.56 and eq >= odds + 0.08
+        else:
+            ok = hi >= 0.56 or eq >= odds + 0.04
     elif street == 4:
-        ok = strong and (bet_frac <= 0.8 or hi >= 0.86)
-    else:  # River: big bets need near-nut on one board and a real hand on the other.
-        ok = strong and (bet_frac <= 0.6 or (hi >= 0.86 and lo >= 0.56))
+        ok = eq >= odds + 0.10
+    else:
+        ok = eq >= odds + 0.06 or (eq >= odds and to_call <= bb)
     if not ok and to_call >= my.stack and odds <= 0.25 and eq >= odds + 0.05:
         ok = True  # Short all-in call at a good price.
     return Action.call() if ok else fold_or_check(state)
@@ -502,7 +537,7 @@ def decide(state, m):
         return Action(first.kind, first.min_amount)
     if not state.board:
         return decide_preflop(state, m)
-    return decide_postflop(state)
+    return decide_postflop(state, m)
 
 
 def legal(state, action):

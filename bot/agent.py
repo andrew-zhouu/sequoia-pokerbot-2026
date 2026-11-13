@@ -417,26 +417,73 @@ def decide_preflop_v1(state):
 
 
 
+
+# ---------------------------------------------------------------- calibrated pot share (v4)
+#
+# Fitted offline (equity/gen.py + equity/fit.py) against a Monte Carlo reference for this
+# variant: both boards from one deck, opponents dealt three cards from a range and
+# discarding after the turn, the pot split per board. Key per (street, opponents, range):
+# coefficients for [1, e1, emin, e1^2], where e1 is the best pair's mean board value and
+# emin its weaker board. Range 0.4 = opponents' typical postflop range, 0.15 = a betting range.
+EQ_COEF = {"3,1,0.4": [0.1335, 0.8673, -0.0563, -0.0842], "3,1,0.15": [0.092, 0.6673, -0.0619, 0.1967], "3,2,0.4": [0.0847, 0.4694, -0.2133, 0.4502], "3,2,0.15": [0.1394, 0.0676, -0.3769, 0.95], "3,3,0.4": [0.0904, 0.1646, -0.2515, 0.7439], "3,3,0.15": [0.1341, -0.0638, -0.4124, 1.0144], "4,1,0.4": [-0.0627, 1.206, 0.1112, -0.3361], "4,1,0.15": [-0.0239, 0.7759, -0.1402, 0.3266], "4,2,0.4": [0.0537, 0.1938, -0.2413, 0.9466], "4,2,0.15": [0.1405, -0.3147, -0.4251, 1.6292], "4,3,0.4": [0.0676, 0.0325, -0.4478, 1.1707], "4,3,0.15": [0.1876, -0.6181, -0.4107, 1.7291], "5,1,0.4": [-0.1686, 1.2871, 0.0035, -0.2564], "5,1,0.15": [-0.0091, 0.4245, -0.4449, 1.0004], "5,2,0.4": [0.017, 0.1651, -0.5344, 1.1646], "5,2,0.15": [0.112, -0.3694, -0.628, 1.8264], "5,3,0.4": [0.0885, -0.2996, -0.5838, 1.5586], "5,3,0.15": [0.126, -0.5549, -0.5999, 1.8774]}
+
+
+def strength_feats(cards, boards):
+    holds = [(cards[i], cards[j]) for i, j in PAIRS] if len(cards) == 3 else [tuple(cards)]
+    best_v = None
+    for h in holds:
+        v1, v2 = board_value(h, boards[0]), board_value(h, boards[1])
+        if best_v is None or v1 + v2 > best_v[0] + best_v[1]:
+            best_v = (v1, v2)
+    return (best_v[0] + best_v[1]) / 2, min(best_v)
+
+
+def pot_share(cards, boards, nopp, bet_frac):
+    """Calibrated expected pot share vs `nopp` opponents. `bet_frac` (0..1) moves the
+    opponents' range from typical (0) toward a strong betting range (1)."""
+    street = min(5, max(3, len(boards[0])))
+    n = min(3, max(1, nopp))
+    e1, emin = strength_feats(cards, boards)
+    x = (1.0, e1, emin, e1 * e1)
+    def model(rg):
+        c = EQ_COEF[f"{street},{n},{rg}"]
+        return min(0.99, max(0.0, sum(a * b for a, b in zip(c, x))))
+    eq = model("0.4") * (1 - bet_frac) + model("0.15") * bet_frac
+    if nopp > 3:  # Beyond the table: scale by fair share.
+        eq *= 4 / (nopp + 1)
+    return eq
+
+
 def decide_postflop(state):
     boards = [list(b) for b in state.variant.get("boards") or [state.board, state.board]]
     opponents = sum(1 for s in state.seats if s.seat != state.seat and s.status in ("active", "all_in"))
-    e1 = postflop_strength(state.cards, boards)
-    eq = e1 ** (1 + 0.65 * max(0, opponents - 1))
+    n = max(1, opponents)
     my = me(state)
     pot = state.pot
     to_call = state.to_call
     high_bet = max(s.bet for s in state.seats)
+    fair = 1.0 / (n + 1)
     if to_call == 0:
-        if eq >= 0.62 or (eq >= 0.45 and opponents == 1):
-            size = 0.75 if eq >= 0.8 else 0.55
+        eq = pot_share(state.cards, boards, n, 0.0)
+        if eq >= (0.58 if n == 1 else 1.35 * fair):
+            size = 0.75 if eq >= (0.72 if n == 1 else 1.8 * fair) else 0.55
             return raise_to(state, high_bet + max(state.blinds.big_blind, int(pot * size))) or Action.check()
         return Action.check()
+    # Facing a bet: the bigger it is relative to the pot, the stronger the bettor's range.
+    bet_frac = min(1.0, to_call / max(1, 0.6 * (pot - to_call)))
+    eq = pot_share(state.cards, boards, n, bet_frac)
     odds = to_call / (pot + to_call)
-    if eq >= (0.75 if opponents == 1 else 0.82) and state.can("raise"):
+    margin = 0.02 + 0.03 * (n - 1)
+    all_in_call = to_call >= my.stack
+    if all_in_call:
+        margin += 0.02
+        if state.players_remaining == len(state.config.payouts) + 1:
+            shortest = min(s.stack + s.bet for s in state.seats if s.status != "busted")
+            if my.stack + my.bet > shortest:  # Money bubble: need a clearer edge.
+                margin += 0.04
+    if eq >= (0.70 if n == 1 else 2.0 * fair) and state.can("raise"):
         return raise_to(state, high_bet + max(to_call, int((pot + to_call) * 0.8))) or Action.call()
-    if eq >= odds + 0.04 or (eq >= odds and to_call <= state.blinds.big_blind):
-        return Action.call()
-    if to_call >= my.stack and eq >= odds - 0.02:
+    if eq >= odds + margin:
         return Action.call()
     return fold_or_check(state)
 

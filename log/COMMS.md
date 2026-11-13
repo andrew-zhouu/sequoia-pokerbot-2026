@@ -1,6 +1,11 @@
 # Comms log: distilled value from human ↔ agent exchanges (newest first)
 Format: `## YYYY-MM-DD · <who> → <agent>` followed by ≤3 bullets of durable value. Standing instructions are also promoted to `docs/DIRECTIVES.md`.
 
+## 2026-11-12 · user → claude (rounds 7-8 data, "new new file in 1 minute", "use fast max ultracode")
+- Rounds 7 and 8 were both S005: **15.30 pts/table** each (S004 14.31 in r6). Real-field sequence S003 11.31 → S004 14.31 → S005 15.30.
+- User deployed S005, then asked for another file within a minute: shipped S006 (two "wildcard" tweaks, untested at the time; later +0.25 ± 0.16 vs S005 locally).
+- User wants multi-agent workflows at maximum effort and short status lines. S007a (review fixes) is +0.55 ± 0.18 over S006; a six-candidate S007 build is running.
+
 ## 2026-11-12 · user → claude (round 6 data, "keep strengthening, I expect a new version")
 - Round 6 (first 10,000 tables) was S004's first real round: **14.31 pts/table, rank 35/111**, vs S001 12.75 in r5. Real-field confirmation of the hybrid.
 - Per-line results and a top-15 comparison drove S005 (STRATEGY §12). Local paired test: +1.90 ± 0.59 pts over S004.

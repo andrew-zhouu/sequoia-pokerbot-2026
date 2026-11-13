@@ -16,5 +16,8 @@ Not re-measured on a quiet machine; two extra comparisons preflop.
 ## Results
 - 2026-11-12 | compute | checker passes; 2,033 in-process decisions, 0 illegal | NO match test before shipping (user deadline: 1 minute).
 
+- 2026-11-12 | 2c1148c | `bench/ab.py` paired vs S005, 1,600 tables per mix | OLD +0.34 ± 0.23, CLONE +0.17 ± 0.22 (pooled about +0.25 ± 0.16) | 0 failed hero decisions | not measured |
+  WINS: slightly positive on both mixes. SHORTCOMINGS: not significant; real-round check of the two spots is being done from r7/r8 decile results.
+
 ## Takeaways
 - Owed: paired test against S005, and the round-7 result once the download arrives.

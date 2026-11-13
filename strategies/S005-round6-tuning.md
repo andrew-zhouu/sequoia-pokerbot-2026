@@ -24,5 +24,8 @@ S004's quiet-machine reading was p50 34 / p99 178 us; S005 adds about 5 us prefl
   about 0.2 load-induced timeouts per table spread evenly over all 8 seats | latency above | WINS: positive on all 8 seeds. SHORTCOMINGS: opponents are our own versions;
   an earlier run of a first draft (wider shoves and opens, since narrowed) was invalid because about 1% of decisions timed out under load.
 
+- 2026-11-12 | 8854958 | REAL ROUNDS 7 and 8, 10,003 + 10,000 tables | **15.30 ± 0.20 and 15.30 ± 0.20 pts** | 1st 18.8 / 19.1%, 2nd 12.6 / 12.2%, 3rd 10.6 / 10.4%, 7th-8th 19.9 / 19.5% | 0 fails | — |
+  WINS: +1.0 over S004 (r6 14.31). `bench/ab.py` vs S004, 1,600 tables per mix: +2.81 ± 0.62 (OLD), +1.44 ± 0.54 (CLONE). SHORTCOMINGS: top teams score 19-20.
+
 ## Takeaways
 - Tune from the bot's own per-line results in the latest round (`tools/hh_etl.py` → `data/hh.duckdb`, queries in the session scratch `r6*.sql`, tables in STRATEGY §12).

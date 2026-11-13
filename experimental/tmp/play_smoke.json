@@ -1,0 +1,75 @@
+{
+  "seed": "7",
+  "tables": 3,
+  "bots": {
+    "base#0": {
+      "average_points": 16.667,
+      "places": {
+        "1": 1,
+        "5": 1,
+        "6": 1
+      },
+      "failed_decisions": 0
+    },
+    "base#1": {
+      "average_points": 0.0,
+      "places": {
+        "4": 1,
+        "5": 1,
+        "6": 1
+      },
+      "failed_decisions": 0
+    },
+    "min_raiser#2": {
+      "average_points": 0.0,
+      "places": {
+        "7": 1,
+        "8": 2
+      },
+      "failed_decisions": 0
+    },
+    "check_or_fold#3": {
+      "average_points": 6.667,
+      "places": {
+        "3": 1,
+        "4": 2
+      },
+      "failed_decisions": 0
+    },
+    "v3b#4": {
+      "average_points": 43.333,
+      "places": {
+        "1": 2,
+        "2": 1
+      },
+      "failed_decisions": 0
+    },
+    "v3b#5": {
+      "average_points": 0.0,
+      "places": {
+        "6": 1,
+        "7": 1,
+        "8": 1
+      },
+      "failed_decisions": 0
+    },
+    "v2#6": {
+      "average_points": 16.667,
+      "places": {
+        "2": 1,
+        "3": 1,
+        "7": 1
+      },
+      "failed_decisions": 0
+    },
+    "v1#7": {
+      "average_points": 16.667,
+      "places": {
+        "2": 1,
+        "3": 1,
+        "5": 1
+      },
+      "failed_decisions": 0
+    }
+  }
+}

@@ -236,7 +236,11 @@ def rate(num, den, prior):
 def load_memory(memory, state):
     try:
         m = json.loads(memory) if memory else {}
-        if not isinstance(m, dict) or not isinstance(m.get("s", {}), dict):
+        ok = (isinstance(m, dict) and isinstance(m.get("s", {}), dict) and isinstance(m.get("k", {}), dict)
+              and (m.get("p") is None or isinstance(m["p"], dict))
+              and all(isinstance(v, list) and len(v) == 8 and all(type(x) is int for x in v)
+                      for v in m.get("s", {}).values()))
+        if not ok:  # Valid JSON of the wrong shape would otherwise come back and raise on every turn.
             m = {}
     except Exception:  # Cut or corrupt memory: start over.
         m = {}
@@ -288,7 +292,8 @@ def update_stats(m, state):
 
 
 def seat_stat(m, seat):
-    return m["s"].get(str(seat), [0] * 8)
+    v = m["s"].get(str(seat))
+    return v if isinstance(v, list) and len(v) == 8 else [0] * 8
 
 
 # ---------------------------------------------------------------- actions
@@ -367,10 +372,17 @@ def decide_preflop(state, m):
         return Action.fold()  # Never limp: open-limping is the strongest marker of losing bots (rho -0.65).
 
     # Facing a raise (or a shove).
-    odds = to_call / (state.pot + to_call)
+    # S007 fix: the engine reports to_call even when it exceeds our stack, so price the call on the chips we can
+    # actually put in and win (short stacks were folding calls at 5:1 and better).
+    cost = min(to_call, my.stack)
+    win = my.bet + sum(min(s.bet, my.bet + cost) for s in state.seats if s.seat != state.seat)
+    odds = cost / max(1, win + cost)
     raise_seats = [e.seat for e in state.history if e.kind == "raise"]
     raisers = len(set(raise_seats))
-    opener, last = raise_seats[0], raise_seats[-1]
+    top = max((s for s in state.seats if s.seat != state.seat), key=lambda s: s.bet)
+    last = raise_seats[-1] if raise_seats else top.seat
+    their = [s for s in raise_seats if s != state.seat]
+    opener = their[0] if their else last  # S007 fix: never read our own open rate as the opener's.
     so, sl = seat_stat(m, opener), seat_stat(m, last)
     open_rate = rate(so[1], so[0], PRIOR_OPEN[bk])
     defend = (0.12 + 1.1 * odds) / (1 + 0.15 * k) / (1 + 0.5 * max(0, raisers - 1))
@@ -398,6 +410,14 @@ def decide_preflop(state, m):
             cap = 0.10 if odds > 0.42 else 0.16 if odds > 0.38 else 0.24 if odds > 0.34 else 0.35
             defend = max(defend, cap)
         defend = min(defend, cap)
+        if risk_bb < 8:
+            # S007: a small call at a great price needs little equity (the worst hand has 21% against a top-6% range).
+            if odds <= 0.18:
+                defend = 1.0
+            elif odds <= 0.24:
+                defend = max(defend, 0.85)
+            elif odds <= 0.30:
+                defend = max(defend, 0.55)
         if state.players_remaining == len(state.config.payouts) + 1:
             shortest = min(s.stack + s.bet for s in state.seats if s.status != "busted")
             if mine > shortest:  # Money bubble: let the short stack bust first.
@@ -495,8 +515,9 @@ def decide_postflop(state):
         if size:
             return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
         return Action.check()
-    odds = to_call / (pot + to_call)
-    bet_frac = to_call / max(1, pot - to_call)
+    cost = min(to_call, my.stack)  # S007 fix: price the call on the chips we can actually put in.
+    odds = cost / max(1, pot - (to_call - cost) + cost)
+    bet_frac = cost / max(1, pot - to_call)
     if state.can("raise") and (monster or (eq >= (0.80 if opponents == 1 else 0.86) and lo >= 0.44)):
         return raise_to(state, high_bet + max(to_call, int((pot + to_call) * 0.8))) or Action.call()
     committing = to_call >= 0.35 * my.stack
@@ -567,3 +588,9 @@ class Agent(poker_agent_sdk.Agent):
         except Exception:
             out = b""
         return action, out
+
+
+import gc
+
+gc.collect()
+gc.freeze()  # Keep the import-time heap out of later collections: a full collection costs more than the 1 ms budget.

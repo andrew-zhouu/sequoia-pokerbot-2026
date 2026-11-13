@@ -1,6 +1,9 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-12 | claude | bot | S007a: call odds capped at our stack + small-call price floors, memory shape reset, GC freeze, opener fix | Review found short stacks folding at 5:1+; paired +0.55 ± 0.18 vs S006 over 3,600 tables
+2026-11-12 | claude | bench | ab.py (fast in-process paired A/B), latency_cpu.py, setup_bots.sh, field clones in bench/clones | 5-10x faster than play, immune to load; 1,600 tables give SE 0.25
+2026-11-12 | claude | docs | STRATEGY: fact-check corrections, §12.4-12.7 (rounds 7-8: S005 15.30 pts; drift; S006/S007a; testing) | Rounds 7-8 loaded (20,003 tables)
 2026-11-12 | claude | bot | S006 wildcard: small blind attacks 88% when folded to; shove top 70% at 6 bb or less from any seat | User needed a new file in 1 minute; checker + 2,033 legal decisions only, no match test yet
 2026-11-12 | claude | bot | S005: S004 tuned on its round-6 results (re-shoves, re-shove calls, big blind, short-shove calls, deep stack-off guard, thin value) | Paired +1.90 ± 0.59 pts vs S004 over 1,200 tables
 2026-11-12 | claude | docs | STRATEGY §12: rounds 5-6 (S004 real field 14.31 pts, rank 35/111), top-15 comparison; round 6 loaded | User sent round 6 and asked for a stronger version

@@ -41,6 +41,14 @@
 `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python eval7==0.1.11 numpy duckdb ./starter-kit/sdk/agent-protocol ./starter-kit/sdk/agent-sdk ./starter-kit/sdk/engine`
 gives `.venv/bin/poker-agent` (`check`, `play`, `pack`) and lets `bench/latency.py` run from `starter-kit/`. Old versions for sparring: `git show <commit>:bot/agent.py > bench/v1/agent.py`.
 
+## Fast paired A/B (preferred since S006): `bench/ab.py`
+- `python bench/ab.py --arms base=PATH cand=PATH --opps <7 names> --root <bots dir> --tables 1600 --seed X --procs 8` plays every arm on the same tables in-process
+  and prints the paired difference per table. 5-10x faster than `play`, no timeouts under load, SE about 0.25 pts at 1,600 tables. It does not enforce the 1 ms limit:
+  measure latency separately (`bench/latency_cpu.py` gives per-decision CPU time and is robust to load; `bench/latency.py` is wall clock on a quiet machine).
+- `bench/setup_bots.sh [DIR]` builds the sparring bots (old versions from git + field clones). Standard mixes: OLD `v1 v1 v3 v3 s4 s4 s4`, CLONE `tag tag tag med med station maniac`,
+  STRONG `s5b s5b tag tag tag med med`. Report each mix and the inverse-variance pooled difference.
+- Calibration against real rounds: S005 over S004 was +2.8 (OLD) and +1.4 (CLONE) locally and +1.0 in the field. Local gains overstate; the sign has been right every time so far.
+
 ## Paired A/B protocol (used for S004/S005)
 - Same 7 opponents and the same seeds for both arms, hero in seat 0: `poker-agent play HERO v1 v1 v3 v3 s4 s4 s4 --tables 150 --seed K --no-history`, K = 101..108.
 - Dealing is seeded per hand, so the per-seed difference is a paired sample. Report the mean difference and its standard error over seeds. 250 tables gives ±1.3 pts; decisions need 1,200+.

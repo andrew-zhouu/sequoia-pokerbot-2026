@@ -1,6 +1,8 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-12 | claude | docs | STRATEGY.md: data-backed ideal strategy + field model; AGENTS/EVAL/DIRECTIVES/COMMS updated | User asked for an extensive strategy document for the teammate
+2026-11-12 | claude | tools | hh_load.sh append mode; upload_local.sh (upload without the build box); round 5 loaded | r5 was played by S001: 12.75 pts (field tougher)
 2026-11-12 | claude | bot | S004 hybrid: tight deep 5+ handed, no cold-calls, capped jam-calls, jam<=15bb, fold to turn/river pressure | 250 tables matched seed: S004 14.52 vs v3b 9.08 vs v1 13.96 pts, 0 fails
 2026-11-12 | claude | tools | hh_etl.py + hh_load.sh (rounds -> DuckDB), build_preflop.py (3-card equity table) | 4 rounds, 4.33M hands analysed in data/hh.duckdb (gitignored)
 2026-11-12 | claude | strategies | S003 entry for Andrew's v3b (live); S002 → superseded; RULES lists new bench tools | Keep strategy index current

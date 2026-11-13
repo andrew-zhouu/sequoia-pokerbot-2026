@@ -1,0 +1,468 @@
+# Pittsburgh: the ideal strategy, derived from four practice rounds
+
+Written 2026-11-12 on branch `compute`. Load this file when designing or tuning strategy; it is deliberately long and is **not** in the always-loaded set.
+Every number comes from the four practice-round downloads (4,334,242 hands) unless it says otherwise. Section 9 maps each rule to the code in `bot/agent.py` (S004)
+and section 10 lists what is not built yet.
+
+## 0. The strategy in twelve rules
+
+1. **Points come from winning tables.** Across 108 opponents, first-place rate explains points almost completely (correlation 0.92); second and third place rates barely differ between good bots. Play to accumulate and close, not to ladder.
+2. **Do not bust early.** Top-12 teams bust by hand 40 in 8.4% of tables; we did in 30-36% (rounds 3-4). Early chips are worth about 5 points per 1,000 and a bust is worth 0.
+3. **Raise or fold preflop. Never limp, never cold-call a raise** (outside the big blind short-handed and heads-up). Open-limping is the strongest marker of a losing bot; our cold-calls lost 1.6-2.3 bb per hand from every seat.
+4. **Deep and 5+ handed, play only high-card and high-pair hands**: TT+ pairs, an ace with two more broadway cards, a suited ace with one broadway card. Suitedness and connectedness without high cards lose money in this game.
+5. **Loosen as players drop**: VPIP about 22% at 7-8 players, 31% at 4-6, 47% at three, 54% heads-up. That schedule, not overall looseness, is what the best teams share.
+6. **Shove first-in at 15 bb or less, and shove wide.** A first-in jam of 6-25 bb folds everyone out 61-80% of the time. Shove before the stack falls under 6 bb, where fold equity collapses.
+7. **Call all-ins tightly**: facing more than 6 bb, a pair TT+ (plus the best ace-broadway hands at 6-15 bb against late-position jams). Facing 30 bb+, only the very top. The field's jams are strong and calling them wide cost us 3 points per table in round 3.
+8. **Re-jam over opens at 8-30 bb.** Openers fold 68-76% to a 3-bet shove at 8-30 bb and 61-70% to an ordinary 3-bet.
+9. **Postflop, a hand is worth its weaker board.** Two pair is the median winning hand on a board; strong on one board and weak on the other loses at showdown. Commit stacks only with top pair or better on the weaker board.
+10. **Bluff only as a heads-up flop bet of 0.6-1.0 pot.** Every turn bluff, river bluff, multiway bluff, bluff-raise and bluff-shove loses money against this field.
+11. **Value bet thin and big; fold to turn and river pressure.** Callers continue 54% against a pot-sized river bet, and their bets and raises are almost never bluffs (shown river bluffs 1-3%; raises 6-7% of responses; check-raises 1%).
+12. **Heads-up is pure chip EV.** Win probability equals chip share, so there is no survival premium: open about 76% of buttons, 3-bet about 37% against an open, shove wide under 15 bb.
+
+## 1. Data and method
+
+### 1.1 What was analysed
+| Round | Tournament id | Tables in file | Our scored tables | Our bot |
+|---|---|---:|---:|---|
+| r1 | `e74fdd75-f093-415f-aadb-8042fa474d07` | 2,677 | 2,500 | S001 (`f065577`) |
+| r2 | `13b7f112-0c6d-4c0e-ab18-e02a41110afd` | 5,194 | 5,000 | S001 (`f065577`) |
+| r3 | `78b91f28-8987-4e48-88f7-ae77da7c6300` | 10,656 | 10,000 | S002 (`ce793cb`) |
+| r4 | `c6824739-c363-4ec1-a891-6ce3f80a0173` | 10,467 | 10,000 | S003 v3b (`e16e08b`) |
+
+Totals: 28,994 tables, 4,334,242 hands, 29,116,336 voluntary actions, 21,849,434 seat-hands, 146 entries (109 teams with at least 150 tables).
+The bot version per round was identified from fingerprints: open size 3.5 bb in r1/r2 against 2.5/2.2 bb in r3/r4, first-in jam rate at 12-15 bb of 0% / 0% / 50.7% / 0%, and call-versus-jam rate of 7% / 7% / 52% / 19%.
+All four rounds used 50/30/20 payouts on every table and no antes.
+
+### 1.2 The pipeline (how to rerun it in under two minutes)
+- Raw downloads live in `data/rounds/<tournament_id>/hands.jsonl.gz`. `data/` is gitignored: the files are 44-168 MB each and private, so they stay on disk and are never committed.
+- `tools/hh_etl.py` replays every hand once on all cores and writes four flat tables as CSV shards (49 s for all four rounds on 16 cores).
+- `tools/hh_load.sh` loads the shards into one DuckDB file (25 s). The result is `data/hh.duckdb` (1.3 GB). Any question is then one SQL query that runs in under a second.
+- `tools/build_preflop.py` computes all-in pot share for every three-card hand by Monte Carlo and writes `bot/preflop_eq.bin` (39 s).
+
+```sh
+python3 -I tools/hh_etl.py /tmp/hh r1=data/rounds/e74fdd75-f093-415f-aadb-8042fa474d07/hands.jsonl.gz r2=... r3=... r4=...
+tools/hh_load.sh /tmp/hh data/hh.duckdb
+duckdb -readonly data/hh.duckdb "select rid, count(*), round(avg(points),2) from seats where is_us=1 and filler=0 group by 1 order by 1"
+```
+
+Tables in `data/hh.duckdb` (join teams on `(rid, team)`; the team index is per round):
+- `actions`: one row per fold/check/call/raise with the state before the action (`street`, `kind`, `added`, `raise_to`, `to_call`, `pot`, `stack`, `eff_bb`, `n_alive`, `n_in`, `behind`, `from_btn`, `blind`, `nraise`, `nraise_pre`, `ncall_pre`, `allin`, `facing_allin`, `is_pfa`, `first_in`, `auto`, and `hero` = our three cards).
+- `seathands`: one row per live seat per hand (`net_bb`, `eq_before`, `eq_after` in tournament points, `vpip`, `pfr`, `saw_flop`, `saw_river`, `showdown`, `shown`, `scoop`, our `hero`/`kept`/`disc`).
+- `hands`: blinds, players alive, both boards, pot. `seats`: team, points, place, bust hand per table. `teams`: names.
+- Eight analysts each took one lens (our results, leaderboard, preflop population, postflop population, showdown strength, tournament dynamics, our starting hands and discards, all-ins). Their full findings are in `data/lens_findings.json`.
+
+### 1.3 What the data cannot say
+- Every table in our download contains our bot, so opponent statistics are conditional on sharing a table with us.
+- Opponents' cards are visible only at showdown, and only the two cards they kept. Bluffs that worked are invisible, so "shown bluff" rates are a lower bound on bluffing.
+- Relations between style and points across teams are correlations and are confounded by skill. About ten entries are broken or passive bots that inflate correlations; the within-top-half figures are quoted where they differ.
+- Our own results by hand class reflect how our bot played those hands, including its postflop leaks. A class that lost for us may be playable by a better postflop player.
+- Local simulations in this document used our own earlier versions as opponents, not the field.
+
+## 2. What the four rounds say about our three bots
+
+| | r1 (S001) | r2 (S001) | r3 (S002) | r4 (S003) |
+|---|---:|---:|---:|---:|
+| Points per table (par is 12.5) | 14.48 | 14.28 | 10.34 | 11.31 |
+| Rank among teams | 38 of 82 | 42 of 100 | 76 of 105 | 69 of 107 |
+| 1st / 2nd / 3rd % | 5.8 / 21.6 / 25.5 | 4.1 / 22.8 / 26.9 | 15.2 / 5.7 / 5.1 | 14.7 / 8.2 / 7.6 |
+| 7th + 8th % | 8.5 | 5.8 | 43.7 | 38.8 |
+| Median bust hand | 128 | 123 | 48 | 59 |
+| VPIP / PFR % | 11.0 / 9.3 | 10.9 / 9.2 | 40.3 / 27.2 | 37.3 / 27.3 |
+| Call a preflop raise % | 2.3 | 2.2 | 28.7 | 20.2 |
+| Call a preflop jam % | 7.2 | 7.1 | 51.9 | 19.1 |
+| Fold to a bet, flop / turn / river % | 23 / 14 / 17 | 26 / 15 / 14 | 40 / 15 / 14 | 39 / 14 / 13 |
+| Failed (automatic) decisions | 0 | 0 | 0 | 0 |
+
+Pooled over all four rounds we rank 65th of 109 with 11.79 points; the best team (Pluto) averages 21.92 and the top-12 average 19.70.
+
+### 2.1 Where each version made and lost points (points per table)
+| Situation | r1 | r2 | r3 | r4 |
+|---|---:|---:|---:|---:|
+| 8-7 players alive | +2.15 | +2.11 | -1.53 | -1.17 |
+| 6-5 players alive | +1.24 | +1.03 | -0.91 | -0.24 |
+| 4-3 players alive | -0.98 | -0.70 | -0.08 | +0.01 |
+| Heads-up | -0.49 | -0.67 | +0.35 | +0.18 |
+| Hands we did not play | -12.43 | -11.03 | -0.91 | -2.46 |
+| Played, no flop | +9.32 | +7.67 | +5.50 | +4.62 |
+| Saw a flop, no showdown | +0.97 | +1.05 | +1.32 | +1.45 |
+| Showdowns | +4.05 | +4.07 | -8.08 | -4.83 |
+
+The two styles are complementary. The tight S001 earns its points 5-8 handed and deep, then cannot close: it converts heads-up only 15-21% of the time. The loose S002/S003 close well (heads-up conversion 64-73%) but give everything back in the first 40 hands.
+
+### 2.2 The leaks, ranked by size
+1. **Cold-calling preflop raises** (S002/S003): 67k and 56k hands, -1.62 and -1.78 bb per hand, **-2.87 and -2.67 points per table**. It loses from every seat at 5+ handed, including the big blind (-2.0 bb per hand against -1 bb for folding). These hands reach showdown 56% of the time and scoop only 11.8%.
+2. **Calling all-ins too wide** (S002): 52% call rate, -3.89 bb per hand, **-3.07 points per table**. S003 fixed most of it but still loses 6.6 bb per call at 25 bb+.
+3. **Calling down postflop**: showdowns reached by calling only cost -7.6 / -7.2 bb per hand and **-4.67 / -4.85 points per table** in r3/r4. Showdowns where we only bet earn +7.0 / +6.3 bb per hand. We fold to turn and river bets 14% of the time; the top-12 fold 39%.
+4. **Opening then folding to a 3-bet or jam** (S003, new in r4): 12,957 hands, **-1.47 points per table**, caused by min-opening 45-50% of hands at 10-15 bb instead of shoving.
+5. **Never closing** (S001): heads-up VPIP 27% against 61% for S002. Lifting heads-up conversion from 21% to 50% is worth about +1.6 points per table.
+6. **Deep stack-offs**: 29% of all busts in the field start with 15 bb or more and most of those are postflop.
+
+What already works in every version: first-in jams (+2.0 to +2.7 points per table in r3/r4), 3-bets (+0.7 to +1.4), opens that win without a showdown, and the discard (section 7).
+
+## 3. The field
+
+### 3.1 Tournament clock
+| Hand | Big blind | Players alive (avg) | Median stack (bb) | P(3 or fewer alive) |
+|---:|---:|---:|---:|---:|
+| 20 | 20 | 7.32 | 99 | 0% |
+| 40 | 40 | 6.58 | 51 | 0.3% |
+| 60 | 60 | 5.82 | 38 | 2.5% |
+| 80 | 100 | 4.94 | 26.5 | 11.8% |
+| 100 | 160 | 3.95 | 20.6 | 35.9% |
+| 120 | 250 | 2.90 | 17.3 | 70.3% |
+| 150 | 600 | 1.67 | 10.9 | 97.2% |
+
+- Median table length is 149 hands (interquartile range 132-166). The 250-hand cap was reached in 4 of 28,994 tables, so cap logic is irrelevant.
+- Busts are spread evenly: 10-15% of all busts fall in every 20-hand bin up to hand 140. There is no safe early period.
+- Deep-stack play only exists in hands 1-40. From hand 60 it is a 15-40 bb game and from hand 100 it is push/fold. Hands with 2-4 players alive are 43% of all hands dealt at a table; heads-up alone is 16%.
+- 98.5% of tables reach heads-up, at a median of hand 126 with about 20 bb each, and heads-up lasts a median of 19 hands.
+- A bot that folds every hand is blinded out at hand 87-105 with a median of four players left: it cashes 30% of the time and scores about 6.7 points. Seats with VPIP under 8% in the first 40 hands score 10.32.
+
+### 3.2 Value of chips (ICM measured from the data)
+| Players alive | Points per 1,000 chips won | per 1,000 lost | Ratio (bubble factor) | Equity needed for an even-money all-in |
+|---:|---:|---:|---:|---:|
+| 8 | 5.17 | 5.94 | 1.15 | 53.5% |
+| 7 | 5.02 | 5.86 | 1.17 | 54% |
+| 6 | 4.75 | 5.78 | 1.22 | 55% |
+| 5 | 4.32 | 5.67 | 1.31 | 57% |
+| 4 (bubble) | 3.52 | 5.25 | 1.49 | 60% |
+| 3 | 1.92 | 2.30 | 1.20 | 54.5% |
+| 2 | 1.25 | 1.25 | 1.00 | 50% |
+
+Stack at hand 60 against final points: busted 0.03, under 1,000 chips 5.04, 1,000-2,000 10.80, 2,000-3,000 17.21, 3,000-5,000 23.73, 5,000+ 33.57. Surviving to hand 60 with a below-starting stack is already below par, so early accumulation matters more than early survival, as long as the accumulation does not come from coin-flips for the whole stack.
+
+### 3.3 Preflop population
+- **First-in raise rate depends on table size, not stack depth**: 21-22% at 7-8 handed, 25-29% at 5-6, 39-42% at 3-4, 57-62% heads-up. By position at 30 bb+: early 16%, hijack 22%, cutoff 29%, button 41%, small blind 48% plus 15% limps.
+- **Open sizes**: 2.5x is the mode (33%); 85-90% of opens are 2.0-2.5x. Limps are 4-7% of first-in actions.
+- **Facing one open, the field over-folds everywhere**:
+
+| Open size | Non-blind seat fold / call / 3-bet % | Small blind | Big blind |
+|---|---|---|---|
+| 2x | 86.1 / 8.3 / 5.7 | 65.1 / 20.7 / 14.2 | 56.2 / 31.4 / 12.5 |
+| 2.1-2.5x | 86.8 / 7.8 / 5.4 | 80.2 / 11.7 / 8.1 | 60.8 / 28.6 / 10.6 |
+| 2.6-3.5x | 88.8 / 6.2 / 5.0 | 82.9 / 9.4 / 7.7 | 69.5 / 20.9 / 9.7 |
+| bigger | 90.0 / 4.8 / 5.1 | 85.7 / 7.6 / 6.7 | 76.6 / 15.1 / 8.4 |
+
+- **Openers give up to 3-bets**: against an ordinary 3-bet they fold 61% at 30 bb+, 70% at 15-30 bb, 67% at 8-15 bb. Against a 3-bet shove they fold 76% at 15-30 bb, 68% at 8-15 bb, 66% at 30 bb+, and only 42% under 8 bb.
+- **Re-shove fold equity depends on its size relative to the open**: 34% folds at 2.5x the open or less, 51% at 2.5-4x, 66% at 4-6x, 74% at 6-10x, 75% above.
+- **Limpers are weak**: they fold 47-58% to an isolation raise and 63-81% to an isolation shove. The big blind raises limps only 27-35%.
+- **Steals**: when folded to the small blind the field raises 45-55% and folds 34-40%. The big blind folds to a small-blind raise 58.5% at 2.1-2.5x, 68.2% at 2.6-3.5x and 79.3% at larger sizes.
+- **Hand types**: 69-70% of hands are single-raised pots, 5% are limped flops, and a preflop all-in happens in 12% of hands at 7-8 handed, 24% at 5-6, 38% at 3-4 and 39% heads-up.
+
+### 3.4 All-in population (the push/fold inputs)
+Probability that everyone folds to a first-in jam, by the jammer's stack and the number of players still to act:
+
+| Jam size | 1 behind | 2 behind | 3 behind | 4 behind | 5+ behind |
+|---|---:|---:|---:|---:|---:|
+| 6 bb or less | .594 | .461 | .431 | .389 | .306 |
+| 6-10 bb | .769 | .693 | .662 | .611 | .548 |
+| 10-15 bb | .803 | .748 | .721 | .676 | .607 |
+| 15-25 bb | .798 | .753 | .726 | .682 | .605 |
+| 25 bb+ | .804 | .746 | .734 | .714 | .648 |
+
+- Per-player call rate against a first-in jam of 6-25 bb: about 8% for a non-blind seat and 14-20% for the blinds. For jams of 6 bb or less: 15% and 32-37%.
+- The population's average result from a first-in jam is positive in every cell up to 25 bb: +0.50 to +0.95 bb and +0.26 to +1.01 points per jam. It turns negative only for 25 bb+ jams with five or more players behind (-1.08 bb).
+- When a jam is called the jammer loses only 0.1-1.4 bb on average at 15 bb or less, because two boards split so often: a small-blind jam called by the big blind ends with the jammer ahead in chips only 20-25% of the time, but behind far less often than in hold'em.
+- Population jam frequencies are far below what this fold equity justifies: at 6-10 bb they shove 47% / 33% / 23% / 19% / 16% with 1 / 2 / 3 / 4 / 5+ behind; at 10-15 bb 28% / 17% / 11% / 8% / 6%.
+- Callers of jams are pair-heavy: at 6-15 bb, 44-49% of shown calling hands contain a pair and 33-38% contain TT+. Jammers who get called show a pair 24-28% of the time and "junk" 33-43%.
+- 59% of all busts start the hand with 10 bb or less, and 22% start with 2 bb or less, most of them blinded out without acting. Seats that reach 5 bb lose 0.4-0.6 points from that moment; seats that jam first-in at 8-12 bb gain 0.75-1.4.
+
+### 3.5 Postflop population
+- Hands that see a flop are heads-up (2.15 players on average) and go to showdown: 68-74% of flops and 92% of rivers.
+- The preflop aggressor continuation-bets 61% heads-up, 32-35% three-way, 22-24% four-way. Median bet is 0.60 pot on every street; size carries little information unless it is an all-in.
+- Fold / call / raise against a heads-up bet, with the fold rate a pure bluff needs to break even:
+
+| Bet size (of pot) | Flop fold % | Turn fold % | River fold % | Break-even fold % |
+|---|---:|---:|---:|---:|
+| under 0.35 | 21.8 | 13.6 | 15.4 | 24.8 |
+| 0.35-0.6 | 33.9 | 24.7 | 26.4 | 33.3 |
+| 0.6-0.9 | 43.3 | 30.7 | 34.7 | 39.8 |
+| 0.9-1.3 | 53.4 | 41.7 | 45.5 | 50.0 |
+| over 1.3 | 61.6 | 54.1 | 56.2 | 60.0 |
+
+  Only the heads-up flop at 0.6 pot or more clears break-even (+0.05 pot per attempt with zero equity). Turn bluffs lose 0.17-0.25 pot and river bluffs 0.13-0.21 pot.
+- Multiway, the first bet takes the pot down 12-39% of the time against a break-even of 25-50%: never bluff into two or more players.
+- After betting, the field folds to a raise only 21% on the flop, 16% on the turn and 12% on the river. Bluff-raising burns chips.
+- Raises are rare and strong: 6-7% of responses to a bet heads-up, 3-4% multiway, check-raises 1%. Half of river raises are all-in.
+- River callers continue 76% against less than a third of the pot, 66% against 0.35-0.6, 59% against 0.6-0.9, 48% against 0.9-1.3, and 80% against an all-in.
+- Postflop all-ins are 5% of flop bets, 12% of turn bets and 22% of river bets. They come from 13-15 bb stacks, are sized around half the pot, and are value.
+
+### 3.6 What wins at showdown
+- **Winning hand per board, heads-up**: nothing 1.6%, weak pair 15.5%, top pair or overpair 11.9%, **two pair 33.8%**, trips 11.7%, straight 8.4%, flush 6.9%, full house or better 10.2%. Trips or better wins a board 37% of the time heads-up and 46% four-way.
+- A shown hand holds a straight or better on a given board 25.5% of the time heads-up; 44.6% of heads-up showdowns include a straight or better on at least one board. 42% of boards are paired.
+- **The second board decides profit** (heads-up, pot share / net bb; S = two pair or better, T = top pair or overpair, w = weak pair, n = nothing):
+
+| Profile (better board + worse board) | Pot share | Net bb | Scoop % |
+|---|---:|---:|---:|
+| S + T | 0.579 | +6.31 | 41.6 |
+| T + T | 0.569 | +5.39 | 42.0 |
+| S + S | 0.552 | +5.01 | 37.9 |
+| S + w (32% of showdown hands) | 0.411 | -1.84 | 16.2 |
+| S + n | 0.369 | -2.10 | 5.7 |
+| T + w | 0.410 | -3.11 | |
+| w + w | 0.268 | -4.90 | |
+| n + n | 0.126 | -4.74 | |
+
+- Even a monster on one board only breaks even when the other board is weak: trips with a weak pair on the other board earns +0.1 bb, a flush with a weak pair +0.3, a full house with a weak pair +1.4. Add top pair on the other board and the same hands earn +10.0, +9.3 and +13.4 bb.
+- Heads-up showdowns are scooped 46.4% of the time, three-way 24.5%, four-way 16.4%.
+- River bettors at showdown are value-heavy: 72% of bets of two-thirds pot or more are trips or better on one board, and only 1.4-3.5% of shown bettors hold a weak pair or worse.
+- River callers' return on the chips they call: +1.88 against less than a third of the pot, +0.46 against one to two thirds, 0.00 against two thirds to pot, -0.30 against overbets. Against two-thirds pot or more: weak pair -0.73, top pair -0.28, two pair -0.23, trips -0.02, straight +0.18, flush +0.25, full house +0.31.
+
+### 3.7 What the best teams do
+| Trait | Top 12 | Median 12 | Bottom 12 | Us (pooled) |
+|---|---:|---:|---:|---:|
+| Points per table | 19.70 | about 13.4 | 3.67 | 11.79 |
+| 1st / 2nd / 3rd % | 25.1 / 14.5 / 13.9 | 13.0 / 13.7 / 12.8 | 1.4 / 4.1 / 8.6 | 12.1 / 11.2 / 11.8 |
+| Bust by hand 40 % | 8.3 | 15.7 | 24.4 | 24.9 |
+| VPIP / PFR % | 30.4 / 25.3 | 27.3 / 21.7 | 30.3 / 6.7 | 27.7 / 20.2 |
+| Open-limp % | 0.5 | 1.2 | 23.6 | 1.4 |
+| First-in raise %, 7-8 / 4-6 / 3 or fewer players | 27 / 40 / 70 | 25 / 36 / 60 | 9 / 11 / 17 | 23 / 31 / 54 |
+| Median open (bb) | 2.28 | 2.57 | 2.63 | 2.50 |
+| 3-bet % facing one raise | 10.4 | 7.2 | 2.0 | 8.0 |
+| Jam % under 8 bb / 8-15 / 15-25 | 32.7 / 18.8 / 6.2 | 20.9 / 12.8 / 1.9 | 4.0 / 1.3 / 0.1 | 29.2 / 16.6 / 3.9 |
+| Call a preflop jam %, under 8 bb / 8-15 / 15-25 / 25+ | 38 / 17 / 15 / 16 | 24 / 18 / 19 / 21 | | 33 / 32 / 34 / 43 (r3-r4) |
+| Facing a raise (4+ alive, 15 bb+): fold / call / raise % | 80 / 9 / 10 | 83 / 10 / 7 | 65 / 34 / 2 | 64 / 24 / 12 (r3-r4) |
+| Fold to a bet, flop / turn / river % | 46 / 39 / 39 | 43 / 33 / 35 | | 38 / 15 / 14 |
+| Postflop bets and raises per call | 2.55 | 2.13 | 0.99 | 1.28 |
+| Flop continuation bet % | 65.0 | 58.4 | 40.7 | 45.2 |
+| Showdown % of hands | 10.1 | 10.3 | 16.6 | 12.1 |
+| Heads-up facing an open: fold / call / raise % | 45 / 19 / 37 | 59 / 25 / 16 | | 63 / 23 / 14 (r3-r4) |
+
+By players alive (VPIP / PFR and tournament points gained per 100 hands): 7-8 players top-12 22/18 and +5.1 against our -1.0; 4-6 players 31/26 and +7.2 against -0.6; three players 47/39 and +7.9 against -2.2; heads-up 54/43 and +9.2 against +0.6.
+In the first two blind levels the top-12 make +28.9 bb per 100 hands while going to showdown in only 6.6-6.8% of hands and winning +4.7 bb per showdown.
+
+Traits most correlated with points across teams (Spearman, all teams / top half): jam rate at 8-15 bb 0.78 / 0.40, jam rate under 8 bb 0.77 / 0.50, first-in raise rate with three or fewer players 0.74 / 0.43, PFR 0.65 / 0.45, open-limp -0.65 / -0.33, bust by hand 40 -0.40 / -0.38. Overall VPIP is only 0.18 / 0.44.
+
+## 4. Hand valuation
+
+### 4.1 Preflop: three-card hands
+What the hand can become matters less than in hold'em and what it already is matters more, because every opponent also has three cards and two boards to hit.
+
+Our results per played hand, deep (25 bb+), by class:
+| Class | Net bb per played hand | Verdict |
+|---|---:|---|
+| Pair TT+ (any third card) | +4.15 (showdown win 75.8%) | Always raise. A broadway third card is best (+4.9), an ace kicker worst (+3.3). |
+| Ace + two more broadway, suited / offsuit | +1.07 / +0.83 | Always raise. |
+| Ace + one broadway, suited / offsuit | +0.20 / -0.13 | Suited: play. Offsuit: late position only. |
+| Three non-ace broadway, suited / offsuit | -0.68 / -0.14 | Fold deep. |
+| Two non-ace broadway, suited / offsuit | -0.77 / -0.89 | Fold deep. |
+| Suited ace + two low cards | -0.71 | Fold deep. |
+| Pair 66-99 | -2.62 / -2.40 (r3 / r4) | Fold deep; the biggest single losing class. |
+| Pair 22-55 | -0.76 / -0.66 | Fold deep. |
+| Trips | -1.72 / -2.92 | Treat as the pair with a dead out: TTT+ only. |
+
+- By suit count, deep: rainbow -0.28 bb per played hand, two-suited -0.35, three-suited -0.65. By connectedness: gapped -0.32, two connected -0.34, run of three -0.47. **Suited and connected bonuses do not belong in a deep preflop score.** Three cards of one suit is a liability: only two are kept and one out is dead.
+- A simple score (best two-card Chen value plus a quarter of the other two pairings) separates profit cleanly. Deep: 8-9 loses 1.08 bb per played hand, 10-11 loses 0.94, 12-13 loses 0.38, 14-15 wins 0.75, 16-17 wins 2.92, 18-19 wins 4.83, 22+ wins about 12.5. Short (under 25 bb): 8-9 +0.04, 10-11 +0.38, 12-13 +0.92, 14-15 +1.37.
+- Folding costs about 0.2 bb per hand, so any class worse than -0.3 bb when played is a clear fold.
+- These results come from our bot, whose postflop play leaked. The profitable set is a floor: the top-12 teams play 22% of hands at 7-8 handed and profit.
+
+### 4.2 Preflop: all-in equity (`bot/preflop_eq.bin`)
+Pot share at showdown when all the money goes in preflop, from `tools/build_preflop.py` (13,000 Monte Carlo deals per suit-isomorphism class; both players see both turns, keep their best two cards, then the rivers fall).
+
+| Hand | Percentile | vs random | vs top 50% | vs top 30% | vs top 20% | vs top 12% | vs top 6% |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A♠ A♥ K♠ | 0.99 | .776 | .784 | .788 | .788 | .776 | .761 |
+| A♠ A♥ A♦ | 0.98 | .765 | .776 | .780 | .780 | .784 | .788 |
+| A♠ K♠ Q♠ | 0.91 | .620 | .612 | .588 | .565 | .506 | .435 |
+| A♥ K♦ Q♣ | 0.91 | .612 | .608 | .592 | .565 | .518 | .475 |
+| 9♠ 9♦ 2♣ | 0.91 | .616 | .537 | .482 | .435 | .341 | .224 |
+| K♥ J♣ 6♣ | 0.76 | .537 | .463 | .420 | .388 | .361 | .290 |
+| A♣ 9♥ 5♦ | 0.69 | .525 | .471 | .420 | .388 | .345 | .318 |
+| 7♥ 6♥ 5♥ | 0.19 | .424 | .380 | .357 | .345 | .322 | .314 |
+| 7♣ 4♦ 2♥ | 0.02 | .357 | .325 | .298 | .278 | .247 | .212 |
+
+Three lessons from the table:
+- **Equities are compressed against a random hand** (the worst hand has 36%, a strong ace-high hand 62%), so fold equity, not card strength, decides a shove.
+- **Equities spread out against tight ranges.** A middle pair has 62% against a random hand and 22% against a top-6% range, because it is dominated by bigger pairs on both boards. Big cards hold up far better (A-K-Q keeps 44-48%). This is why calling shoves with middle pairs and weak aces loses and why shoving them is still fine.
+- Three aces are not better than two aces with a king: the third ace is a dead out.
+
+The file holds seven byte columns of 22,100 entries (`value / 255`): percentile, then pot share against a random hand and against top 50 / 30 / 20 / 12 / 6% ranges. Index of a hand = `C(c2,3) + C(c1,2) + c0` for sorted card ids `c0 < c1 < c2`, id = `rank * 4 + suit` with 2♣ = 0 and A♠ = 51. S004 does not read it yet (section 10).
+
+### 4.3 Postflop: score each board, then take the weaker one seriously
+- Per board, rank the hand on the scale nothing / weak pair / top pair or overpair / two pair / trips / straight / flush / full house+. The median winner of a board is two pair; top pair wins a board outright only about 12% of the time.
+- Before the discard, evaluate each of the three two-card holdings on both boards and judge the hand by the best single holding. The same two cards must play both boards after the turn.
+- Summarise a hand as `hi` (better board) and `lo` (worse board). `lo` at top pair or better is the line between a hand that earns +5 to +13 bb at showdown and one that earns about zero.
+- Discount two pair and trips when the board is paired or has three to a straight or flush, and discount everything multiway.
+
+## 5. Preflop strategy
+
+### 5.1 First in
+| Stage | Target first-in raise | Notes |
+|---|---|---|
+| 7-8 alive, 25 bb+ | early 10-12%, hijack 15%, cutoff 22%, button 40%, small blind 70-100% | Top-12 average 27% overall. Play the classes of 4.1; widen only in the steal seats. |
+| 5-6 alive, 25 bb+ | about 30-40% overall | Each orbit now costs 4-8% of a starting stack. |
+| 3-4 alive | about 60-70% of non-shove spots | Top-12 raise first-in 70% with three or fewer players. |
+| Heads-up | 76% of buttons (44% as shoves at 10-12 bb) | Fold the bottom 20%; do not limp. |
+
+- **Size**: 2.2 bb. Smaller opens are cheaper steals and lose less to 3-bets; 2x lowers the big blind's fold rate to 56%. From the small blind against the big blind use 3x: it needs 62.5% folds and gets 68%; 2.5x needs 57% and gets 58.5%.
+- **Never open-limp.** Against limpers, raise a wide range (the limper folds about half the time and limp-reraises 4-6%); at 8-20 bb shove over a limp (the limper folds about 80%).
+- **25 bb+ with four or more behind**: never open-shove; the population loses 1.08 bb per attempt there.
+
+### 5.2 Facing an open
+- **3-bet or fold.** Top-12 facing a raise with 15 bb+: fold 80%, call 9%, raise 10%.
+- **Re-jam at 8-30 bb effective** with a wide value-and-blocker range (any pair TT+, ace-broadway, the best two-broadway hands): the opener folds 68-76% and each player behind adds about 8-10% call risk. The shove should be at least four times the open (66%+ folds); a shove of 2.5x the open or less gets only 34% folds and is a value play.
+- An open from a stack of 8 bb or less is committed (it folds only 42% to a re-jam): re-jam for value only.
+- **Deep 3-bets** go to about 3x the open; the opener folds 61% at 30 bb+.
+- **Big blind**: the field's big blind folds 61% to 2.5x. Our flat-calls there lost 2 bb per hand at 5+ handed, so fold or 3-bet until postflop play is good enough to defend by calling. At 3-4 handed calling lost 0.4-0.7 bb per hand (better than the 1 bb a fold costs), and heads-up 0.25-0.56 bb, so defending by calling is correct there.
+- **Heads-up facing an open**: fold 45%, call 19%, raise 37% (mostly shoves at 10-12 bb effective).
+
+### 5.3 Facing a 3-bet or a shove after opening
+- Open only hands that have a plan. At 10-15 bb shove instead of min-opening: opening then folding cost 1.5 points per table.
+- Against a re-shove of four times the open or less, call with nearly everything opened (the price is 32% or better). Against larger re-shoves continue with the calling range of 5.5.
+
+### 5.4 Shove-or-fold (15 bb or less)
+Recommended first-in shove fraction of all hands. The first number is the chip-EV maximum given the measured fold equity and 32-52% equity when called; the second is a conservative value to ship.
+
+| Stack | 1 behind | 2 behind | 3 behind | 4 behind | 5+ behind |
+|---|---|---|---|---|---|
+| 6 bb or less | 100 → 100 | 100 → 85 | 100 → 70 | 100 → 60 | 88 → 50 |
+| 6-10 bb | 100 → 95 | 100 → 75 | 100 → 60 | 98 → 50 | 83 → 40 |
+| 10-15 bb | 100 → 85 | 100 → 60 | 100 → 45 | 86 → 35 | 70 → 28 |
+| 15-25 bb | 95 → 60 | 77 → 35 | 70 → raise | 60 → raise | 49 → raise |
+
+- Break-even equity when called is below 38% in almost every cell at 15 bb or less, and the worst hand has 36% against a random hand, so nearly any hand is a profitable shove from the small blind and button.
+- The prime window is 8-12 bb. Shove before falling under 6 bb: below that only 31-59% of jams get through.
+- When called at 6-15 bb the caller holds a pair about half the time (TT+ a third of the time). At the margin prefer hands with an ace or two live high cards over low connected hands.
+- Tighten with five or more behind and on the bubble as a middle stack (5.6); widen as the chip leader at 4-5 alive.
+
+### 5.5 Calling all-ins
+Our results when calling, by amount to call and hand class (net bb per call):
+
+| To call | Pair TT+ | Pair 22-99 | Ace-high | Other |
+|---|---:|---:|---:|---:|
+| 6 bb or less | +1.82 | -0.12 | +0.19 | -0.35 |
+| 6-15 bb | +3.37 | -1.12 | -0.22 | -1.64 |
+| 15-30 bb | +2.92 | -4.97 | -2.00 | -3.23 |
+| 30 bb+ | -1.15 | -18.98 | -14.31 | -16.51 |
+
+- **More than 6 bb to call: pair TT+ only**, plus the best ace-with-two-broadway hands at 6-15 bb against small-blind and button jams.
+- **30 bb+** (usually a 3-bet or 4-bet shove): QQ+ and AA-type hands only.
+- **6 bb or less**: call wider, about the top 40-45% against a small-blind jam; the price needs only about 36% equity.
+- Use the jammer's position and stack as the range estimate: late-position jams are the top 15-45% of hands, early-position jams the top 6-20%. The calling range must be tighter than the shoving range, and 4.2 shows how fast middle pairs and weak aces lose value against tight ranges.
+- Target call rates: about 38% under 8 bb, 15-17% at 8 bb and above (top-12 figures); heads-up about 22-26% against 6-15 bb jams.
+
+### 5.6 ICM adjustments
+- Add to the equity needed for a call-off: +3 to +5 points at 6-8 alive, +7 at five, +10 at four, +4.5 at three, nothing heads-up (table in 3.2).
+- On the bubble the field calls 6-10 bb jams only 16% of the time and jams only 29% of hands first-in. Shove wider than at any other stage when first in; call tighter.
+- A big stack risks cheap chips (about 4.8 points per 1,000) against short stacks' expensive chips (10-14 points per 1,000): as chip leader at 4-5 alive shove into middle stacks; as a middle stack avoid the chip leader.
+- Because two boards chop so often, an all-in has lower variance than in hold'em and the ICM penalty for shoving is small. The penalty for calling remains.
+
+## 6. Postflop strategy
+
+### 6.1 When we can bet (checked to us or first to act)
+| Spot | Action |
+|---|---|
+| Flop, heads-up, as the preflop raiser or after a check, any hand | Bet 0.66-1.0 pot. Target a continuation-bet rate of 60-65%. |
+| Flop, three or more players | Bet for value only. A multiway bet is called by someone 75-80% of the time. |
+| Turn or river without showdown value | Check and give up. Never barrel as a bluff. |
+| Turn or river, `hi` trips+ with any pair on the other board, or two pair with top pair+ on the other | Bet about half to 0.6 pot. Callers at that size win only 38% of the pot. |
+| Turn or river, `hi` straight+ with top pair+ on the other board, or two pair+ on both with trips+ on one | Bet 0.9-1.1 pot or shove; 54% still call a pot-sized bet and 80% call an all-in. |
+| One pair on one board | A bluff-catcher heads-up and near worthless multiway: check it down, do not bet it. |
+| One-board monster with a weak other board | Bet sizes that worse hands call; do not build a stack-sized pot. |
+
+- A check from this field carries almost no trap risk (check-raise 1%), so thin value bets and flop stabs after a check are safe.
+- Check-raising for value is unexploited because nobody does it.
+
+### 6.2 Facing a bet
+| Spot | Action |
+|---|---|
+| Flop, heads-up, bet of 0.35-0.9 pot | The bettor's range is wide (61% of hands). Continue with at least 60% of hands: any pair with a second-board draw, any top pair, strong draws. |
+| Flop, multiway bet | Strong range (22-35% frequency). Fold marginal hands. |
+| Turn bet | Value-weighted. Fold weak one-board hands; target a fold rate of 35-40%. |
+| River, under one third pot | Call top pair or better; a weak pair is defensible on price. |
+| River, one to two thirds pot | Call top pair or better on the better board; fold weak pair. |
+| River, two thirds pot or more | Fold two pair and worse. Trips is break-even: call only with top pair+ on the other board. Call straight or better. |
+| River, small all-in needing 21-25% equity | Call with two pair or better, or decent value on both boards. |
+| Any raise or check-raise | Near the nuts. Continue only with a straight or better plus a real second board, or at a price under 25%. |
+
+### 6.3 Raising
+- Raise for value only: a straight or better on one board with top pair or better on the other, or a hand that is strong on both. 80-90% of bettors continue and 17-20% re-raise; fold to the re-raise without the nuts on a board.
+- Non-nut two pair is a calling hand, never a raising hand.
+
+### 6.4 Stack-off rules by stage
+- Hands 1-40 (7-8 alive, 50-100 bb): commit a stack only with strong value on **both** boards. This is where the top-12 make +28.9 bb per 100 hands and where we lost our points.
+- Hands 41-80: the same test, relaxed when the stack-to-pot ratio is under about 1.5.
+- Short stacks: the pot odds decide; `lo` still breaks ties.
+
+## 7. The discard
+- Rule: keep the two cards whose made hands are strongest in total across the two turn boards, counting draws for the one card to come. Ties go to the holding whose weaker board is stronger.
+- Boards won per showdown (out of 2), from 20,000 showdowns with rivers enumerated: our actual discards 0.926, the simple turn-strength-sum rule 0.921, best-single-board 0.912, best-worst-board 0.896, discard-lowest (the automatic fallback) 0.833, perfect information 0.969.
+- The fallback costs about 10% of boards, so the discard must never fail or time out. The remaining gap to perfect information (0.043 boards) needs knowledge of opponents' cards and is not worth more engineering.
+- We keep a pair 90% of the time when we hold one. Breaking a pair is right about one time in ten (a made straight or flush with the other two cards).
+- Balanced strength beats concentration: a holding that is decent on both boards beats one that is excellent on one and dead on the other.
+
+## 8. Opponents, side prizes and engineering
+
+### 8.1 Adapting to seats
+- Seats are anonymous per table, but each bot is deterministic. Per-seat counters in `memory` (opens, shoves, fold to 3-bet, call-versus-jam) converge in 20-40 hands; S004 keeps the S003 counters and priors.
+- Archetypes and the exploit: **limpers** (bottom-12, limp 24%): isolate wide, value bet relentlessly, never bluff. **Nits** (VPIP under 10%): steal their blinds every orbit, fold to their raises. **Maniacs** (VPIP 45%+, bust by hand 40 half the time): tighten up and let them bust; call their shoves by the 5.5 chart with the range estimate widened. **Top-12 style** (raise-or-fold, 2.0-2.3 bb opens, fold to pressure): 3-bet their late opens, do not pay off their turn and river bets.
+- The twelve strongest teams over these rounds: Pluto 21.92, Team bp 20.47, Claude Mythos 5.5 20.46, LLinusLLoveBot 20.08, Cold Decks 20.02, Ferdabot II 19.92, Parity 19.63, MY STREET 19.52, Team 114 18.94, SIGSEGV 18.62, 72o Exploiter 18.43, TnT 18.41.
+
+### 8.2 Side prizes
+- **Rivers Seen**: three of four flops reach the river anyway. Do not pay to see rivers.
+- **Scoops**: heads-up showdowns scoop 46%, three-way 24.5%. Our tight range scooped 27% of its showdowns against 17-19% for the loose one, so the points-optimal style is also the scoop-efficient one. The discard can add at most about 3 points of scoop rate.
+- Whether either prize has value is still open (DIRECTIVES Q2). Until it does, never trade tournament points for them.
+
+### 8.3 Engineering facts
+- No version had a single failed decision in 3.33 million actions, so every point difference between rounds is strategic.
+- S004 latency on this Mac over 4,845 decisions: p50 34 µs, p99 178 µs; the discard is the hot path at p99 309 µs and max 389 µs. One preflop decision took 7 ms, believed to be scheduler jitter and not reproduced in the previous run (max 177 µs).
+- The upload test match has no time bank. Keep the discard under about 300 µs on tournament hardware.
+
+## 9. How S004 implements this (`bot/agent.py`)
+
+| Rule | Where | Status |
+|---|---|---|
+| Tight first-in ranges deep and 5+ handed | `decide_preflop`: `frac *= 0.6` (7-8 alive) or `0.75` (5-6) when `eff_bb >= 25` and three or more players are behind | Done. Steal seats keep the S003 ranges. |
+| Open 2.2 bb, small blind 3x | `decide_preflop`: `size` | Done. |
+| Never limp | `decide_preflop`: the small-blind completion is removed | Done. |
+| No cold-calls | `decide_preflop`: `can_flat` is true only against a shove, heads-up, or in the big blind with 4 or fewer alive | Done. |
+| Shove or fold at 15 bb or less | `JAM_LATE = JAM_EARLY = 15` | Done with the S003 percentile formula, not the 5.4 chart. |
+| Jam-call caps | `decide_preflop`: `cap` by `risk_bb` (40% / 16% / 7%; heads-up 50% / 26% / 10%) | Done as a percentile cap on the Chen-style score, not by hand class. |
+| Heads-up 3-bet and defend more | `decide_preflop`: `defend >= 0.55`, `reraise >= 0.30` when `bucket` is heads-up | Done. |
+| Hand strength per board with `hi` and `lo` | `postflop_strength` returns `(average, hi, lo)` | Done on the S002 category heuristic (`_made`). |
+| Flop stab heads-up at 0.7 pot | `decide_postflop` with `street_context` (aggressor or checked-to), capped at 15% of the stack | Done. |
+| No turn or river bluffs; value sizing 0.6 / 0.9 pot | `decide_postflop`: `monster`, `strong2` | Done. |
+| Fold to pressure | `decide_postflop`: turn margin +0.10, river thresholds by bet size, raises and early stack-offs need a two-board hand | Done. |
+| Discard | `choose_discard`, every other river card | Done (speed only). |
+| Per-seat adaptation | `update_stats`, `rate` (unchanged from S003) | Preflop only. |
+
+Local result: 250 eight-seat tables on one seed against three S001, two S002 and two S003: S004 14.52 points, S003 9.08, S001 13.96 in the same seat, 0 failed decisions. S004 finished first 22.8% of the time and still finished 7th-8th 23% of the time.
+
+## 10. Not built yet (in order of expected value)
+1. **Class-based deep ranges.** Replace the Chen-style percentile with the 4.1 ranking: remove suited and connected bonuses deep, fold 22-99 and non-ace broadway hands deep. `bot/preflop_eq.bin` gives the all-in ranking; the deep ranking needs a separate score.
+2. **Chart-driven push/fold with ICM.** Use the 3.4 fold-equity table, `bot/preflop_eq.bin` for equity against the calling range (the caller's range is about the top 8-20% of hands), and the 3.2 bubble factors. The same calculation decides calls of all-ins and re-shoves over opens.
+3. **Re-shove over opens at 8-30 bb** as an explicit play sized at four times the open or more.
+4. **Measured postflop strength.** Replace `_made` with the share of opponent holdings beaten on each board (sampled, about 100 evaluations), then shrink that share according to the opponent's line. The category heuristic misreads paired and connected boards.
+5. **Flop continuation-bet rate of 60-65%** and a wider heads-up defence against flop bets.
+6. **Per-seat postflop counters** (bets, folds to bets) in `memory`, to bluff only seats that fold and value bet seats that call.
+7. **Big-blind defence** by calling, once 4 makes calling profitable.
+8. **Field-clone opponents** for local simulation, fitted from sections 3.3-3.5, so that local results predict round results.
+9. **Blind-out guard**: shove any hand before the stack falls under 5 bb.
+
+## 11. Reproducing the numbers
+Section 3.4 fold-equity table:
+```sql
+with j as (select rid, tid, hand, aidx, eff_bb, behind from actions
+           where street=0 and first_in=1 and allin=1 and kind='r' and filler=0),
+     c as (select j.*, exists(select 1 from actions a where a.rid=j.rid and a.tid=j.tid and a.hand=j.hand
+                              and a.street=0 and a.aidx>j.aidx and a.kind in ('c','r')) as called from j)
+select case when eff_bb<=6 then '<=6' when eff_bb<=10 then '6-10' when eff_bb<=15 then '10-15'
+            when eff_bb<=25 then '15-25' else '25+' end as jam, least(behind,5) as behind,
+       count(*) as n, round(avg((not called)::int),3) as p_all_fold
+from c group by 1,2 order by 1,2;
+```
+Our points by players alive (section 2.1):
+```sql
+select rid, case when n_alive>=7 then '8-7' when n_alive>=5 then '6-5' when n_alive>=3 then '4-3' else 'HU' end as alive,
+       round(sum(eq_after-eq_before)/count(distinct tid),2) as pts_per_table
+from seathands where is_us=1 and filler=0 group by 1,2 order by 1,2;
+```
+Fold to a heads-up bet by street and size (section 3.5):
+```sql
+select street, case when to_call*1.0/(pot-to_call)<0.35 then 'a <0.35' when to_call*1.0/(pot-to_call)<0.6 then 'b 0.35-0.6'
+                    when to_call*1.0/(pot-to_call)<0.9 then 'c 0.6-0.9' when to_call*1.0/(pot-to_call)<1.3 then 'd 0.9-1.3'
+                    else 'e >1.3' end as size,
+       count(*) as n, round(100*avg((kind='f')::int),1) as fold_pct
+from actions where street>0 and to_call>0 and nraise=1 and n_in=2 and is_us=0 and filler=0 and pot>to_call
+group by 1,2 order by 1,2;
+```

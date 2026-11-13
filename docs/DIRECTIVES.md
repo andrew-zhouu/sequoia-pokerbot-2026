@@ -12,8 +12,12 @@ Curated and deduplicated: edit in place, and keep each item one line. Source: `U
 - D8 (U 2026-11-12) Direction: ingest hand histories from the Sequoia rounds and train a novel sub-1ms model, plus our own spin:
   calibrated "risky" plays that contradict the safe line but are +EV over their repetitions in a round. See `docs/GAME_INSIGHTS.md` §Plan.
 
+- D9 (U 2026-11-12) Keep every round download in the repo folder: `data/rounds/<tournament_id>/hands.jsonl.gz` (gitignored, never committed), and load it into `data/hh.duckdb`.
+- D10 (U 2026-11-12) For now the bot is **hand-coded rules derived from the data** (`docs/STRATEGY.md`); the trained sub-1ms model of D8 comes later.
+- D11 (U 2026-11-12) The user uploads `bot/agent.py` himself. Keep the bot a single file, and under a round deadline ship a tested increment first, then analyse.
+
 ## Open questions (resolve, then move the answer to RULES.md or a directive)
 - Q1 Round schedule, round weights, tiebreaks, freeze time: on the Format page (URL in RULES.md). Someone should paste it so we can distill it.
 - Q2 Do the side prizes (Scoops, Rivers Seen) carry real value? If so, how much, and is it worth biasing play toward them?
-- Q3 Which defaults does each live round change (payout splits, antes, hand cap, decision_ms)? The answer is per round; `state.config` is the truth.
+- Q3 (practice rounds 1-5: always 50/30/20, no antes, hand cap hit in 0.01% of tables) Which defaults does each live round change (payout splits, antes, hand cap, decision_ms)? The answer is per round; `state.config` is the truth.
 - Q4 ~~How is a round scored?~~ Resolved: the average points per table. Still open: is late-game resampling enabled, and how are rounds weighted?

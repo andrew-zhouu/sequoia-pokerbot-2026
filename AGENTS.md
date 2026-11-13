@@ -5,7 +5,8 @@ Humans: the user and their teammate. Every agent (Claude, Codex, other) follows 
 
 ## 0. Always-loaded context (keep it short)
 1. This file. 2. `docs/RULES.md`: the competition rules, distilled. 3. `docs/DIRECTIVES.md`: standing orders from the humans.
-Load only for the task at hand: `docs/GAME_INSIGHTS.md` (strategy implications), `docs/EVAL.md` (testing + data pipeline),
+Load only for the task at hand: `docs/STRATEGY.md` (**data-backed ideal strategy and field model; read before changing the bot**),
+`docs/GAME_INSIGHTS.md` (early reasoning, superseded by STRATEGY where they differ), `docs/EVAL.md` (testing + data pipeline),
 `strategies/README.md` (strategy index). If anything here conflicts with `starter-kit/RULES.md` or `starter-kit/AGENTS.md`,
 the starter kit wins: fix our docs and log the fix.
 
@@ -29,7 +30,8 @@ the starter kit wins: fix our docs and log the fix.
 `bot/` our submission (agent.py + shipped data) · `starter-kit/` organizers' kit (read-only) · `strategies/` one file per strategy + index
 · `docs/` rules, directives, insights, eval · `log/CHANGELOG.md` every change · `log/COMMS.md` distilled human exchanges
 · `bench/` latency + matched-seed comparison scripts · `tools/` scripts (`upload_bot.sh`).
-Development and testing happen on the team build box (`~/work`), which mirrors tournament machines. This Mac has no SDK installed.
+`data/` (gitignored) holds round downloads and `hh.duckdb`.
+Development and testing happen on the team build box (`~/work`), which mirrors tournament machines, or in a local venv (see `docs/EVAL.md` §Local venv).
 
 ## 3. Protocols (mandatory)
 **P1 Changelog.** Every change to the repo appends one line to the top of `log/CHANGELOG.md`:

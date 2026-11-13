@@ -37,6 +37,19 @@
   bank or memory limits. Card-only equity labels are vs **random** hands, not vs the ranges opponents actually continue with.
 - Train/serve skew: training features must come from the **same functions** `act()` uses, run on engine `GameState` objects. Never re-implement them.
 
+## Local venv (any machine with `uv`; no build box needed)
+`uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python eval7==0.1.11 numpy duckdb ./starter-kit/sdk/agent-protocol ./starter-kit/sdk/agent-sdk ./starter-kit/sdk/engine`
+gives `.venv/bin/poker-agent` (`check`, `play`, `pack`) and lets `bench/latency.py` run from `starter-kit/`. Old versions for sparring: `git show <commit>:bot/agent.py > bench/v1/agent.py`.
+
+## Paired A/B protocol (used for S004/S005)
+- Same 7 opponents and the same seeds for both arms, hero in seat 0: `poker-agent play HERO v1 v1 v3 v3 s4 s4 s4 --tables 150 --seed K --no-history`, K = 101..108.
+- Dealing is seeded per hand, so the per-seed difference is a paired sample. Report the mean difference and its standard error over seeds. 250 tables gives ±1.3 pts; decisions need 1,200+.
+- Local opponents are our own versions or fitted clones, not the field: a local gain is evidence, not proof. Check the next round download.
+
+## Round analysis pipeline (2 minutes for a new round)
+`python3 -I tools/hh_etl.py OUT rN=data/rounds/<id>/hands.jsonl.gz && tools/hh_load.sh OUT data/hh.duckdb append`, then SQL on `data/hh.duckdb`
+(tables `actions`, `seathands`, `hands`, `seats`, `teams`; columns in `docs/STRATEGY.md` §1.2). Always check which bot version played from its fingerprints first.
+
 ## Ingesting tournament hand histories
 - Downloads arrive per round from the team page or the round page, as the full set (large) or a subset. Start with the subset when time is tight. Store them on the build box under `~/work/data/rounds/<round>/` (gitignored). Never commit them.
 - Stream with the `starter-kit/hand-history/read.py` pattern (`gzip.open`, header, then public/private pairs). Filter `fillers[seat]`.

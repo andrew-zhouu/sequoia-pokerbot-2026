@@ -1,6 +1,16 @@
 # Comms log: distilled value from human ↔ agent exchanges (newest first)
 Format: `## YYYY-MM-DD · <who> → <agent>` followed by ≤3 bullets of durable value. Standing instructions are also promoted to `docs/DIRECTIVES.md`.
 
+## 2026-11-12 · user → claude (practice round 5 + "strengthen our plays")
+- Round 5 download added (5,000 tables). It was played by S001 again (VPIP 10.8%, 3.5 bb opens), not S004, and scored 12.75 pts vs 14.4 in r1/r2: the field got tougher.
+- User deploys bots himself by uploading `bot/agent.py`; this Mac has no API key and no build-box SSH. Keep the bot a single file and say clearly when it is ready.
+- Asked for continued extensive evaluation and stronger plays: S005 workflow (three A/B-tested upgrades, field clones, code review, doc fact-check).
+
+## 2026-11-12 · user → claude (rounds 1-4 analysis, branch `compute`, ideal strategy)
+- Gave four practice-round downloads; asked for a fast pipeline, general truths, a long ideal-strategy document, and a coded strategy on branch `compute`. → `tools/hh_etl.py`, `data/hh.duckdb`, `docs/STRATEGY.md`, S004.
+- **No high-frequency model yet**: hand-coded rules from the data first, the trained model later (updates D8). Keep all round data in the repo folder (→ D9).
+- Result: S001 (tight) scored 14.4, S002/S003 (loose) 10.3/11.3 in the field; the leaks were cold-calls, wide jam-calls and calling down. S004 hybrid: 14.52 vs 9.08 (S003) on matched local seeds.
+
 ## 2026-11-12 · user → claude (feasibility: sim hands + sub-1ms model)
 - Asked how well an agent (Fable 5.2, ultracode) can generate sim hands and train a "SOTA" sub-1ms, near-deterministic classifier from sim + real data.
 - 4-agent review (estimates): sub-1ms + deterministic ≈85% feasible with lookup tables or a numpy MLP. A measurable gain from a learned classifier in a few hours is ≈20–30%:

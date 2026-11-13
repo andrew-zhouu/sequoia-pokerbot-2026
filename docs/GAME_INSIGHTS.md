@@ -1,4 +1,6 @@
 # Strategic implications of the format (load when designing strategy)
+**Superseded where it conflicts by `docs/STRATEGY.md`, which is measured on five practice rounds.** Known corrections: the 250-hand cap is never reached; early
+accumulation matters more than survival; flat-calling and bluffing after the flop lose; the discard is already near its ceiling.
 These are reasoned claims, not proven results. Verify them in simulation and record the outcome in a strategy file. Edit this file when evidence disagrees.
 
 ## The variant

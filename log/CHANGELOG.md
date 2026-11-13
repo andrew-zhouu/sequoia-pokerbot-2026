@@ -1,6 +1,9 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-13 | claude | bot | S011: six-upgrade S007 build + five verifier fixes (push/fold in points, postflop, preflop caps, short-handed, ICM, adaptation) | +1.90 ± 0.36 vs S010, +4.5 vs S007a locally; 0 failed; p99 86 us
+2026-11-13 | claude | docs | STRATEGY §13 (S007 build, S011, rounds 9-11, field drift); strategies S008-S011; S009 berserk marked dead | Rounds 9-11 loaded: 14.68 / 13.39 / 14.08; field keeps getting stronger
+2026-11-12 | claude | bot | S008 (more re-raising), S009 berserk (dead, -0.61 ± 0.45), S010 (interim postflop + short-handed, +2.00 ± 0.25) | User deadlines of 20 seconds to 4 minutes
 2026-11-12 | claude | bot | S007a: call odds capped at our stack + small-call price floors, memory shape reset, GC freeze, opener fix | Review found short stacks folding at 5:1+; paired +0.55 ± 0.18 vs S006 over 3,600 tables
 2026-11-12 | claude | bench | ab.py (fast in-process paired A/B), latency_cpu.py, setup_bots.sh, field clones in bench/clones | 5-10x faster than play, immune to load; 1,600 tables give SE 0.25
 2026-11-12 | claude | docs | STRATEGY: fact-check corrections, §12.4-12.7 (rounds 7-8: S005 15.30 pts; drift; S006/S007a; testing) | Rounds 7-8 loaded (20,003 tables)

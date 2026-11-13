@@ -1,6 +1,11 @@
 # Comms log: distilled value from human ↔ agent exchanges (newest first)
 Format: `## YYYY-MM-DD · <who> → <agent>` followed by ≤3 bullets of durable value. Standing instructions are also promoted to `docs/DIRECTIVES.md`.
 
+## 2026-11-12/13 · user → claude (consolidated brief from the other session; "riskiest strategy"; rounds 9-11)
+- User merged the other session's brief into this one: no model training now; deeper qualitative analysis; a lookup of how to play by who is in the pot; wildcard high-risk plays; research on optimal play; many parallel agents; a new file every ~10 minutes.
+- He asked for the riskiest possible file: S009 "berserk" tested -0.61 ± 0.45 and is dead. Told him risk per table does not move a 10,000-table average. Aggression that pays is blind and heads-up re-raising.
+- Rounds: r9 S006 14.68 (rank 26), r10 13.39 (rank 54, not this line of bots), r11 S006/S007a 14.08 (rank 36). Field median rose 12.8 → 13.3. S011 (the verified six-upgrade build) is the current file.
+
 ## 2026-11-12 · user → claude (rounds 7-8 data, "new new file in 1 minute", "use fast max ultracode")
 - Rounds 7 and 8 were both S005: **15.30 pts/table** each (S004 14.31 in r6). Real-field sequence S003 11.31 → S004 14.31 → S005 15.30.
 - User deployed S005, then asked for another file within a minute: shipped S006 (two "wildcard" tweaks, untested at the time; later +0.25 ± 0.16 vs S005 locally).

@@ -1,7 +1,7 @@
 # Pittsburgh: the ideal strategy, derived from four practice rounds
 
 Written 2026-11-12 on branch `compute`. Load this file when designing or tuning strategy; it is deliberately long and is **not** in the always-loaded set.
-Sections 0-11 were written from rounds 1-4. **Section 12 has the round-5 and round-6 results (S004 in the real field) and the changes they led to; where it differs from earlier sections, section 12 wins.**
+Sections 0-11 were written from rounds 1-4. **Section 12 has rounds 5-8 and section 13 has the S007 build, S011 and rounds 9-11; where they differ from earlier sections, the later section wins.**
 Every number comes from the four practice-round downloads (4,334,242 hands) unless it says otherwise. Section 9 maps each rule to the code in `bot/agent.py` (S004)
 and section 10 lists what is not built yet.
 
@@ -566,3 +566,88 @@ It is 5-10 times faster than `poker-agent play`, machine load cannot cause timeo
 `bench/setup_bots.sh` materialises the sparring bots (old versions from git and the four field clones in `bench/clones/`). The three standard mixes are
 OLD `v1 v1 v3 v3 s4 s4 s4`, CLONE `tag tag tag med med station maniac`, and STRONG `s5b s5b tag tag tag med med`.
 The clones are S004's engine with profile constants fitted to the field (`bench/clones/gen.py`): `tag` = top-12 profile, `med` = median, `station` = the limp/call profile, `maniac` = the 45%+ VPIP profile.
+
+## 13. The S007 build and S011 (2026-11-12/13)
+
+Seven upgrade candidates were built in parallel on S007a, each from real-round numbers (rounds 6-8) and each paired-tested on three opponent mixes with `bench/ab.py`.
+Six were merged, three verifiers attacked the result, and their fixes produced S011. Full agent outputs: `data/s007_workflow_results.json` (gitignored).
+
+### 13.1 The method that changed: judge all-in decisions in tournament points, not chips
+Our `icm()` reproduces the organizers' `equity_before` to 0.0001 points, so the points gained by any all-in against folding can be computed exactly from a round download.
+Doing that overturned a chip-based conclusion: first-in shoves with three or more players behind **won chips but lost points** in the weaker hands
+(rounds 7-8: the 15,858 shoves the new ranking drops averaged +0.15 bb but -0.12 points; the 131,444 it keeps +0.53 bb and +0.31 points).
+Use points (ICM equity after minus before, action minus fold in the same cell) for every push/fold question from now on.
+
+### 13.2 Real-round verdicts on S005's changes (round 6 = S004 against rounds 7-8 = S005)
+| S005 change | What happened in the field | Verdict |
+|---|---|---|
+| Preflop continues at 40 bb+ only with the top 2.5% | Those three lines went from -0.35 to +0.17 points per table: S005's largest gain, about +0.5 | Keep |
+| Big blind 3-bets at least 20% (26% at 4 or fewer alive) | 17 → 23% and 18 → 29% (top 15: 41% and 51%); the big-blind-versus-open spot went -1.70 → -1.39 | Widen further |
+| Call a re-shove after we open, by price | 19 → 42% (top 15: 31%); each call still +3.6 bb against folding | Keep, narrow the bottom tiers |
+| Re-shove range x1.4 over one open at 25 bb or less | 15 → 22% (top 15: 27%); +2.42 → +2.65 points per table | Widen further |
+| Big blind may call one small open | At 5+ alive above 25 bb: -1.37 bb per call against -1.00 for a fold | Revert at 5+ alive |
+| Deep opens with 3+ behind slightly wider | The added hands lost 0.21 bb each | Revert to 0.60 / 0.75 |
+| Shove-call caps 20% at 8-12 bb and 18% at 12-15 bb | Calls outside the top 10% lose to folding | Narrow: 16 / 11 / 9 / 6% at 6-8 / 8-12 / 12-15 / 15-25 bb when not heads-up |
+| Call at least the top 38% under 6 bb | Neutral (about +0.01) | Keep |
+| Thin value bets after a check | Profitable on the river measured directly; small | Keep and widen |
+| River call margin +0.08 → +0.05 | 12 extra calls per 10,000 tables, no effect | Replace with a hand-class rule |
+
+### 13.3 Where the 1.9-point gap to the 15 best teams sat in rounds 7-8
+| Spot | Gap (points per table) | What they do |
+|---|---:|---|
+| Big blind facing one open | 1.0 | Fold 48% (5+ alive) and 37% (3-4 alive) where we fold 65% and 60%; raise 41% and 51% |
+| Paying on the flop or turn, then folding the river | 0.7 | Half as many such hands (2.5k against 4.7k per 10,000 tables) |
+| Heads-up as the big blind | 0.5 | Call shoves 69 / 45 / 35 / 28% at under 6 / 6-8 / 8-12 / 12-15 bb where we call 32 / 30 / 17 / 18% |
+| First-in ranges with 3+ behind under 25 bb | 0.3 | Half our frequency for more than twice the gain |
+| Calling shoves when not heads-up | 0.2 | Fewer calls, twice our gain per call |
+Elsewhere we matched or beat them in rounds 7-8: first-in play overall, non-blind play against an open, re-shoves.
+On the bubble (4 alive) we played 48% of cutoff hands and 51% of button hands where they play 29% and 36%, and won more chips but fewer points.
+
+### 13.4 What S011 contains (module → evidence → local result of that candidate alone)
+| Module | What it does | Evidence (rounds 6-8) | Candidate alone, pooled |
+|---|---|---|---:|
+| Push/fold in points | The all-in equity table is embedded (1,755 suit classes). First-in shoves at 15 bb or less follow `SHOVE_PTS` (100% from the small blind and heads-up; 60 / 45 / 26% with 3 behind at 6 / 10 / 15 bb). Calls of all-ins use `CALL_PTS` floors and caps by chips at risk and seat. Re-shove floors over one open at 25 bb or less: big blind 45%, small blind 30%, heads-up 60% | Points per hand against a fold, by hand-rank band | +1.92 ± 0.34 |
+| Postflop retune | Fold thin flop and turn calls (margins 0.15 / 0.20 by bet size), call more rivers, bet thin value more, lower the heads-up flop bet line | 367,747 of our own postflop decisions; 108,427 field river calls with shown cards | +1.51 ± 0.26 |
+| Preflop caps | First-in raises at 15-40 bb capped (the dropped hands lost 0.25 bb each over 46,159 hands); deep-stack ranking at 25 bb+ (QQ+ on top, no suited or connected bonus); small blind 72% at 15-25 bb; no big-blind flat above 25 bb | Net bb by percentile band for every line | +1.38 ± 0.41 |
+| Short-handed | With 4 or fewer alive: cutoff and button caps, re-raise floors, call floors | Points per 100 hands by line against the top 15 | +0.67 ± 0.21 |
+| Exact ICM | Malmuth-Harville equity for our seat; shoves and calls with 3-6 alive compare fold with win / split / lose outcomes (two boards chop often) | +0.165 points per table on our own all-ins; same sign in rounds 1-5 | +0.15 ± 0.12 over push/fold |
+| Per-seat adaptation | 20 counters per seat in a byte layout (398 bytes at most): steal range by the big blind's fold rate, shove-call caps by the shover's record, heads-up postflop rules by the opponent's fold and bet rates | Team spread 0.10-0.19 on the useful statistics | +0.37 ± 0.29 |
+| Bet sizing | Rejected: every size we use sits on a flat part of the curve; shoving 15-18 bb from late seats tested -0.18 ± 0.17 | | not merged |
+
+Verifier fixes in S011: exact ICM only when at most three places are paid; a counter overflow guard in the memory writer; `PRIOR_CALLJAM` 0.27 → 0.19 (the field value);
+the rare-shover cut no longer applies to the top 10% of hands (it folded KK and QQ); a made straight or better on one board is never folded to a single flop or turn bet.
+
+### 13.5 Local results (paired per table, 0 failed hero decisions throughout)
+| Comparison | Tables | Result (points per table) |
+|---|---|---:|
+| Integrated S007 − S007a, integrator | 2,000 x 3 mixes | +4.50 ± 0.33 |
+| Integrated S007 − S007a, independent verifier | 2,400 x 4 mixes | +4.48 ± 0.26 |
+| **S011 − S010** | 1,200 x 4 mixes | **+1.90 ± 0.36** (OLD +1.94, CLONE +1.36, STRONG +3.12, FIELD2 +1.13) |
+| Integrated S007 − S010 | 1,200 x 4 mixes | +1.67 ± 0.37 |
+| S010 − S007a | 1,200 x 4 mixes | +2.00 ± 0.25 |
+| S009 "berserk" − S008 | 500 x 3 mixes | -0.61 ± 0.45 (dead) |
+| S008 − S007a | 800 x 3 mixes | +0.21 ± 0.27 |
+
+S011 points per table on the four mixes: 20.86 (OLD), 18.82 (CLONE), 17.73 (STRONG), 21.03 (FIELD2); first place 21.8-30.7%.
+Latency on a quiet machine (30 tables, 3,982 decisions, 0 illegal): wall p50 24.9 / p99 86.2 / max 147 µs; CPU p50 24.8 / p99 83.7 / max 93.5 µs; import 0.07 s; file 88,988 bytes.
+Local gains overstate field gains (S005: +1.4 to +2.8 locally, +1.0 in the field), and the clone opponents were fitted on rounds 1-4.
+
+### 13.6 Rounds 9-11 in the field
+| Round | Bot (fingerprints) | Points per table | Rank | Field median / top decile |
+|---|---|---:|---|---|
+| r7 | S005 | 15.30 | 24 of 112 | 12.77 / 16.11 |
+| r8 | S005 | 15.30 | 19 of 112 | 12.89 / 15.93 |
+| r9 (`3c389150`) | S006 | 14.68 | 26 of 112 | 12.90 / 16.38 |
+| r10 (`269048db`) | not this line of bots (S004-like preflop, bets 49% of rivers) | 13.39 | 54 of 112 | 13.35 / 16.94 |
+| r11 (`85b14143`) | S006 or S007a | 14.08 | 36 of 112 | 13.18 / 16.28 |
+
+- S006's two wildcard changes were about neutral spot by spot (small blind at 15-25 bb: -0.107 → -0.073 bb per spot; at 25 bb+: +0.008 → -0.049; shoves at 6 bb or less with 4+ behind improved).
+  The drop from 15.30 was spread evenly over every stage: the field got stronger.
+- Field drift from rounds 7-8 to rounds 9 and 11, our first-in shoves at 15 bb or less: everyone folds 1-3 points less often; the shove's gain over a fold in points fell with 2-4 players behind
+  (10-15 bb, 2 behind: +0.216 → +0.145; 6-10 bb, 3 behind: +0.086 → -0.029; 6-10 bb, 4 behind: +0.292 → +0.076) and held from the small blind (+0.40 to +0.92).
+- No real-round result exists yet for S008, S010 or S011.
+
+### 13.7 On "risky" strategies
+The score is the average over about 10,000 tables per round, so extra variance per table does not move the rank; only a higher average does.
+The maximum-aggression file (S009: shove up to 20-25 bb from late seats, wider steals) tested 0.6 points worse. The aggression that pays in this field is
+re-raising from the blinds and heads-up (section 13.3), not open-shoving, which we already did two to three times as often as the best teams.

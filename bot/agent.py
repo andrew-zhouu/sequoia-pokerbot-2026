@@ -395,26 +395,6 @@ def decide_preflop(state, m):
         if bk == "HU":  # Winners 3-bet 37% and fold only 45% heads-up; we folded 63%.
             defend = max(defend, 0.55)
             reraise = max(reraise, 0.30)
-    if raisers == 1 and not committed and shover is not None and shover.status != "all_in":
-        # S005: explicit re-shove over a single open at 8-30 bb effective. In S004's scored round a
-        # re-shove earned +1.06 pts per decision (n=5,432) while folding to an open cost -0.21 to
-        # -0.28 at 3-6 handed and 8-30 bb, and we folded 80-83% even to openers raising 40%+.
-        # The field folds 69% to 3-bets and calls jams ~18%. Shove only when it is >= 4x the open
-        # (smaller re-shoves get ~34% folds), never over a committed opener (<= 8 bb).
-        opener_left = shover.stack + shover.bet
-        if 8 <= eff_bb <= 30 and mine >= 4 * high_bet and opener_left / bb > 8:
-            n = len(state.seats)
-            order = sorted((s.seat for s in state.seats if s.status != "busted"),
-                           key=lambda x: (x - state.button - 1) % n)  # SB, BB, ..., button
-            idx = order.index(opener)
-            late = idx == 0 or idx >= len(order) - 2  # small blind, cutoff or button
-            base = 0.26 if alive <= 4 else 0.20 if alive <= 6 else 0.13
-            frac = base * (1.0 if late else 0.5) * (0.9 ** k)
-            f3 = rate(so[3], so[2], PRIOR_F3)
-            frac *= max(0.6, min(1.3, f3 / 0.65))
-            reraise = max(reraise, frac)
-            if pct >= 1 - reraise:
-                return jam()
     if pct >= 1 - reraise:
         if eff_bb <= 25 or to_call >= 0.3 * mine:
             return jam()

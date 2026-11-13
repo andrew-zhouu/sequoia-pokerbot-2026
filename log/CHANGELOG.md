@@ -1,6 +1,9 @@
 # Changelog (newest first; one line per change; mandatory, see AGENTS.md P1)
 Format: `YYYY-MM-DD | agent/human | area | what changed (≤15 words) | why/result`
 
+2026-11-13 | claude | bot | S012: S011 + blind 3-bets by seat, heads-up solver, one-board bets, limp trap, refreshed priors, one verifier fix | +1.82 to +2.07 vs S011 locally (about +1.0 on round 9-11 clones); 0 failed; p99 82 us
+2026-11-13 | claude | bench | Clones top5/tag2/med2 (round 9-11 tiers) + generator in bench/clones/gen2; S010 archived; setup_bots.sh knows s7a, s10, s11 | CLONE2 mix is the closest to the current field
+2026-11-13 | claude | docs | STRATEGY §14 (S012 build: blinds, heads-up equilibrium, river, trap, archetypes, drift); EVAL mixes; S012 strategy file | Heads-up `blind=1` is the big blind in hh.duckdb
 2026-11-13 | claude | bot | S011: six-upgrade S007 build + five verifier fixes (push/fold in points, postflop, preflop caps, short-handed, ICM, adaptation) | +1.90 ± 0.36 vs S010, +4.5 vs S007a locally; 0 failed; p99 86 us
 2026-11-13 | claude | docs | STRATEGY §13 (S007 build, S011, rounds 9-11, field drift); strategies S008-S011; S009 berserk marked dead | Rounds 9-11 loaded: 14.68 / 13.39 / 14.08; field keeps getting stronger
 2026-11-12 | claude | bot | S008 (more re-raising), S009 berserk (dead, -0.61 ± 0.45), S010 (interim postflop + short-handed, +2.00 ± 0.25) | User deadlines of 20 seconds to 4 minutes

@@ -5,6 +5,10 @@ Lightweight and deterministic: no Monte Carlo. Hand strength on each board is a 
 improve on the board, and draws. The discard enumerates every river card for each of the
 three two-card holdings on both boards (~250 evaluations, well under 1 ms).
 """
+# S012 = S011 plus five modules, each marked "S012" where it lives (numbers are in those comments):
+#   heads-up push/fold tables and reads (HU_*, hu_open, counters 20-26)   river and turn one-board bets and calls
+#   (decide_postflop, street_context)   the limp trap (TRAP_*)   wide blind 3-bets above 25 bb (blind_3bet_wide)
+#   priors and caps re-derived on rounds 7-11 ("S012 priors").
 
 import os
 
@@ -15,6 +19,7 @@ import json
 from bisect import bisect_left
 from itertools import combinations
 from math import exp, log
+from zlib import crc32
 
 import eval7
 import poker_agent_sdk
@@ -230,23 +235,40 @@ PF_WIDTHS = (1.0, 0.50, 0.30, 0.20, 0.12, 0.06)
 # 6-8 (30,000 tables) in tournament points (ICM equity after the hand minus before): shove against fold in the same
 # cell, hands ordered by shove rank. Every rank band gains from the small blind and heads-up (+0.10 to +1.4 points per
 # shove); with 3+ behind the bands below these widths lost 0.15 to 0.9 points per shove against a fold.
+# S012 priors: re-derived on rounds 7-9 and 11 (40,000 of our tables), shove against fold in points. A cell moves only
+# where the band it drops is negative in r9+r11 by about two standard errors (everyone folds 1-3 points less often
+# than in r7+r8). Band dropped, points per shove, all four rounds / r9+r11: 6-10 bb, 2 behind 0.70-0.72 -0.51 / -0.28
+# (n=472); 6-10 bb, 3 behind 0.40-0.45 -0.14 / -0.50 (n=825); 6-10 bb, 4 behind 0.35-0.45 -0.08 / -0.61 (n=764; r7+r8
+# +0.43); 10-15 bb, 3 and 4 behind 0.20-0.26 -0.10 / -0.23 (n=3,888). Unchanged: the small blind (its weakest 15% of
+# hands still makes +0.62 / +0.31 / +0.05 a shove at 6 / 10 / 15 bb), heads-up (every band +0.03 to +1.5), 6 bb or
+# less, 5+ behind and 10-15 bb with 2 behind (0.45-0.60: -0.04 +/- 0.05, n=6,667).
 SHOVE_PTS = ((6.0, (1.00, 0.75, 0.60, 0.60, 0.40)),
-             (10.0, (1.00, 0.72, 0.45, 0.45, 0.28)),
-             (1e9, (1.00, 0.60, 0.26, 0.25, 0.15)))
+             (10.0, (1.00, 0.70, 0.40, 0.35, 0.28)),
+             (1e9, (1.00, 0.60, 0.20, 0.20, 0.15)))
 # (floor, cap) on the shove rank for calling an all-in, by chips at risk (under 6 / 10 / 15 / 25 bb, 25 bb+) and by what
 # we have in the pot: rounds 7-8, call against fold in points. Bands above the cap lost 0.2 to 2.8 points per call
 # (worst: calling a 15-25 bb re-shove after opening, -1.0 to -2.8 below the top 6%); bands inside the floor gained.
+# S012 priors (rounds 7-9 and 11, points per call over a fold): 23 of the 25 cells hold (the band from floor to cap
+# gains or is within one standard error of 0 in each). Moved: a cold call under 6 bb with the 10-16% band made -0.49
+# +/- 0.22 (n=559; r9+r11 -0.70), so its cap is 0.10; calling a 15-25 bb re-shove after opening with the 4-5% band made
+# -0.57 +/- 0.28 (n=908). RE_40: calling a re-shove of 40 bb+ after opening with the 1.5-2.5% band made -1.66 +/- 0.40
+# (n=490; r9+r11 -2.36) while the top 1.5% made +5.74; it replaces 0.025 in decide_preflop for that one spot.
 CALL_PTS = {"BB": ((0.40, 0.55), (0.14, 0.28), (0.06, 0.14), (0.03, 0.06), (0.03, 0.03)),
             "SB": ((0.14, 0.25), (0.06, 0.10), (0.05, 0.08), (0.03, 0.05), (0.03, 0.03)),
-            "cold": ((0.06, 0.12), (0.05, 0.06), (0.03, 0.05), (0.03, 0.03), (0.03, 0.03)),
-            "re": ((1.00, 1.00), (0.25, 0.28), (0.12, 0.14), (0.03, 0.05), (0.03, 0.03)),
+            "cold": ((0.06, 0.10), (0.05, 0.06), (0.03, 0.05), (0.03, 0.03), (0.03, 0.03)),
+            "re": ((1.00, 1.00), (0.25, 0.28), (0.12, 0.14), (0.03, 0.04), (0.03, 0.03)),
             "HU": ((0.60, 0.90), (0.40, 0.60), (0.25, 0.40), (0.10, 0.22), (0.04, 0.10))}
+RE_40 = 0.015
 # S007: heads-up cap at 15-25 bb 0.16 -> 0.22 (rounds 7-8: our heads-up calls with the 74-85th percentile earned +1.6 to
 # +1.75 bb over folding at 8-25 bb while we folded 60% there; the 15 best teams call 28% at 12-15 bb).
 # Field first-in jam frequency by jam size (bb) and players behind the jammer: STRATEGY.md 3.4.
+# S012 priors: the 6-10 and 10-15 bb rows are the field's frequencies in rounds 9-11 (1.5 million first-in chances,
+# r11 double): the field shoves up to 5 points more often than in rounds 1-4 (.47 .33 .23 .19 .16 and .28 .17 .11 .08 .06).
+# The other rows are not raw frequencies (r9-r11: .51 .36 .25 .20 .16 at 6 bb or less, .07 .05 .03 .02 .02 at 15-25 bb)
+# and stay: the pot share our calls realized there is still above what these widths predict.
 JAM_WIDTH = ((6.0, (0.60, 0.45, 0.38, 0.32, 0.26)),
-             (10.0, (0.47, 0.33, 0.23, 0.19, 0.16)),
-             (15.0, (0.28, 0.17, 0.11, 0.08, 0.06)),
+             (10.0, (0.52, 0.37, 0.26, 0.20, 0.16)),
+             (15.0, (0.33, 0.215, 0.14, 0.10, 0.08)),
              (25.0, (0.18, 0.11, 0.08, 0.06, 0.06)),
              (1e9, (0.10, 0.07, 0.06, 0.06, 0.06)))
 
@@ -332,15 +354,137 @@ def jam_behind(state, seat):
     return 1 if i < 2 else n + 1 - i
 
 
+# ---- Heads-up push/fold (S012), solved for this variant. 819 million Monte Carlo deals (three hole cards, two boards
+# that pay half each, both players discard after seeing both turns) give the pot share of every suit class against
+# every other; fictitious play on the 1,755 classes solves "small blind shoves S bb or folds, big blind calls or
+# folds" in chips (heads-up tournament equity is linear in chips). Equilibrium at 2 3 4 5 6 8 10 12 15 20 25 bb:
+#   shove 97 85 78 75 72 68 64 60 55 48 41 %      call 100 99 91 77 67 54 45 39 32 24 20 %
+# Field heads-up in rounds 9-11 (15 best teams / everyone else):
+#   first-in shove 86/67 % at 3 bb, 83/66 at 5, 80/66 at 6, 74/62 at 8, 61/55 at 10, 52/41 at 12, 27/20 at 15, 17/13 at 20
+#   call of a shove 87/54 % at 3 bb, 77/47 at 4, 66/41 at 5, 56/37 at 6, 48/33 at 8, 39/28 at 10, 35/25 at 12, 28/23 at 15
+# The field calls less than equilibrium at every stack, so the small blind shoves wider than equilibrium against it
+# (best response 100% up to 10 bb, 95% at 12, 79% at 15) and only narrows toward 55-85% against a seat seen calling at
+# the best teams' rate or more (worth 0.02-0.06 bb a hand at 8-15 bb). The big blind calls at least the best response
+# to 0.9 x the equilibrium shove frequency (the field's ratio at 3-10 bb), which is within 3 points of the equilibrium
+# call share, and goes wider only against a seat that has shoved more than that.
+# Scripts and outputs: hu_mc.py, hu_solve.py, hu_values.py, hu_field.py, hu_own.py, hu_own_bb2.py (S012 work directory).
+HU_BB = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25)
+HU_GRID = (0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+HU_EQ_SHOVE = (0.967, 0.85, 0.777, 0.746, 0.723, 0.681, 0.635, 0.601, 0.553, 0.48, 0.414)
+HU_EQ_CALL = (1.0, 0.994, 0.911, 0.769, 0.667, 0.538, 0.45, 0.386, 0.316, 0.243, 0.196)
+# How often the field called OUR heads-up shoves in rounds 9 and 11, by stack: the prior for a seat's call frequency.
+HU_C0 = (0.656, 0.536, 0.476, 0.409, 0.385, 0.353, 0.304, 0.268, 0.25, 0.184, 0.176)
+# Best call share (top x of the shove rank) against a seat that shoves the top f of hands: rows HU_BB, columns HU_GRID.
+HU_CALL_BR = (
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00),
+    (0.61, 0.79, 0.92, 0.95, 0.97, 0.98, 0.99, 0.99, 1.00, 1.00, 1.00, 1.00),
+    (0.22, 0.36, 0.51, 0.55, 0.62, 0.66, 0.79, 0.87, 0.88, 0.93, 0.95, 0.97),
+    (0.14, 0.22, 0.31, 0.40, 0.48, 0.53, 0.61, 0.67, 0.75, 0.81, 0.87, 0.91),
+    (0.13, 0.17, 0.22, 0.30, 0.37, 0.41, 0.52, 0.59, 0.66, 0.74, 0.78, 0.86),
+    (0.10, 0.14, 0.17, 0.22, 0.25, 0.31, 0.41, 0.51, 0.56, 0.61, 0.68, 0.78),
+    (0.09, 0.13, 0.15, 0.19, 0.22, 0.25, 0.34, 0.41, 0.52, 0.56, 0.61, 0.68),
+    (0.07, 0.11, 0.14, 0.17, 0.21, 0.25, 0.31, 0.41, 0.47, 0.53, 0.61, 0.67),
+    (0.06, 0.10, 0.13, 0.16, 0.17, 0.22, 0.28, 0.34, 0.41, 0.51, 0.56, 0.61),
+    (0.06, 0.10, 0.13, 0.14, 0.17, 0.19, 0.25, 0.31, 0.41, 0.47, 0.52, 0.59),
+    (0.06, 0.09, 0.11, 0.14, 0.16, 0.17, 0.25, 0.30, 0.37, 0.41, 0.51, 0.56))
+# Best shove share (top x of the shove rank) against a seat that calls the top c of hands.
+HU_SHOVE_BR = (
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.97),
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.97, 0.90, 0.86),
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.99, 0.93, 0.83, 0.78, 0.78),
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.93, 0.81, 0.74, 0.68, 0.68),
+    (1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.95, 0.81, 0.68, 0.67, 0.67, 0.67),
+    (1.00, 1.00, 1.00, 1.00, 0.99, 0.95, 0.75, 0.62, 0.59, 0.59, 0.59, 0.61),
+    (1.00, 1.00, 1.00, 0.99, 0.89, 0.75, 0.59, 0.56, 0.53, 0.56, 0.56, 0.59),
+    (1.00, 1.00, 0.99, 0.87, 0.67, 0.59, 0.52, 0.48, 0.51, 0.52, 0.53, 0.56),
+    (1.00, 0.99, 0.79, 0.61, 0.52, 0.48, 0.41, 0.41, 0.47, 0.48, 0.52, 0.56),
+    (0.98, 0.66, 0.48, 0.40, 0.37, 0.35, 0.34, 0.37, 0.41, 0.42, 0.48, 0.52),
+    (0.66, 0.41, 0.33, 0.30, 0.30, 0.30, 0.30, 0.34, 0.37, 0.41, 0.47, 0.52))
+HU_WC, HU_WF = 2.0, 3.0  # Prior weights of the two heads-up reads, in expected calls / expected shoves (about 5 hands each).
+HU_LAM = 0.9  # The field shoves 0.81-0.94 of the equilibrium frequency at 3-10 bb: the prior for a seat's shove ratio.
+# Heads-up small blind at 15-21 bb: the top HU_INDUCE of hands raise small (they call a re-shove); the hands below
+# shove, raise small or fold by expected value (hu_open). Our own small raises there in rounds 7-11, by shove rank
+# (fold = -0.5 bb): top 22% +1.24 / +1.04 bb at 15-18 / 18-21 bb, 60-78th percentile -0.26 / -0.40, 40-60th -0.50 /
+# -0.67, 22-40th -0.76 / -0.85, bottom 22% -0.79 / -0.48 (15,600 raises, 37-43% of them re-raised). Our shoves at
+# 12-15 bb made +0.33 / -0.02 / -0.03 / -0.42 bb in the same four lower bands (11,300 shoves).
+# HU_PF, HU_P3: how the field answered our heads-up small raises at 15-21 bb in rounds 9 and 11 (fold 35%, re-raise
+# 42%), the prior for a seat (counters 24-26, weight HU_WR raises).
+HU_JAM_MAX, HU_INDUCE = 21.0, 0.22
+HU_PF, HU_P3, HU_WR = 0.35, 0.42, 6.0
+# Heads-up big blind against one small raise at 22 bb or less: re-shove whenever the opener's fold rate makes it worth
+# HU_RESHOVE bb more than a fold. Rounds 9-11, teams grouped by how often they re-shove at 9-25 bb (under 15% / 15-30 /
+# 30-45 / 45-60 / 60-75 / 75%+): -0.38 / -0.18 / +0.07 / +0.22 / +0.47 / +0.71 bb per raise faced; the last group
+# re-shoves 87% for +0.94 bb a shove. Openers fold 63% (the best teams 58%) under 13 bb and 77% (73%) at 13-25 bb.
+HU_RESHOVE_MAX, HU_RESHOVE = 22.0, 0.4
+
+
+def hu_lin(ys, s):
+    """Value at a stack of `s` bb of a row given at the stacks HU_BB, linear in between."""
+    i = 1
+    while i < 10 and s > HU_BB[i]:
+        i += 1
+    lo = HU_BB[i - 1]
+    t = (s - lo) / (HU_BB[i] - lo)
+    return ys[i - 1] + (ys[i] - ys[i - 1]) * (0.0 if t < 0 else 1.0 if t > 1 else t)
+
+
+def hu_br(table, s, f):
+    """HU_CALL_BR / HU_SHOVE_BR at a stack of `s` bb against an opponent frequency `f`, linear both ways."""
+    j = 1
+    while j < 11 and f > HU_GRID[j]:
+        j += 1
+    g = HU_GRID[j - 1]
+    u = (f - g) / (HU_GRID[j] - g)
+    u = 0.0 if u < 0 else 1.0 if u > 1 else u
+    i = 1
+    while i < 10 and s > HU_BB[i]:
+        i += 1
+    lo = HU_BB[i - 1]
+    t = (s - lo) / (HU_BB[i] - lo)
+    t = 0.0 if t < 0 else 1.0 if t > 1 else t
+    a, b = table[i - 1], table[i]
+    return (1.0 - t) * (a[j - 1] + u * (a[j] - a[j - 1])) + t * (b[j - 1] + u * (b[j] - b[j - 1]))
+
+
+def hu_call_rate(v, eff_bb):
+    """A big blind's call frequency against a heads-up shove: the field's for this stack (HU_C0) scaled by the calls
+    seen / calls expected from this seat (counters 20, 21)."""
+    return hu_lin(HU_C0, eff_bb) * (v[20] + HU_WC) / (v[21] / 16.0 + HU_WC)
+
+
+def hu_open(v, row, eff_bb):
+    """Heads-up small blind at 15-21 bb with a hand under the top HU_INDUCE: 1 = shove, -1 = fold, 0 = keep the
+    small-raise rules. Chips against a fold (-0.5 bb): the shove wins 1 bb uncalled and its pot share against the
+    calling range otherwise; the small raise wins 1 bb when the big blind folds, is counted as losing its 2.2 bb when
+    re-raised (a little pessimistic for the 60-78th percentile: we call a heads-up re-shove with our top 30-40%)
+    and makes about 4 x (rank - 0.45) bb when called (fitted on the realized results by rank band above)."""
+    r7 = row[7]
+    if r7 >= 1 - HU_INDUCE:
+        return 0
+    pf = (v[25] + HU_WR * HU_PF) / (v[24] + HU_WR)
+    p3 = (v[26] + HU_WR * HU_P3) / (v[24] + HU_WR)
+    ev_r = pf + (1.0 - pf - p3) * 4.0 * (r7 - 0.45) - 2.2 * p3
+    c = min(1.0, hu_call_rate(v, eff_bb))
+    ev_s = 1.0 - c + c * eff_bb * (2.0 * pf_share(row, max(0.06, c)) - 1.0)
+    if ev_s >= max(ev_r, -0.4):
+        return 1
+    return -1 if ev_r < -0.5 else 0
+
+
 # ---- Exact tournament equity (S009): Malmuth-Harville ICM for our seat, used for all-in decisions with 3-6 alive.
 # icm() reproduces the organizers' equity_before to 0.0001 points on 34,032 seat-hands of round 8.
 # Chance that everyone folds to a first-in jam, by jam size (bb) and players behind (STRATEGY.md 3.4), kept as a hazard
 # (-log) so that it can be split over the seats behind.
-P_ALLFOLD = ((6.0, (0.594, 0.461, 0.431, 0.389, 0.306)),
-             (10.0, (0.769, 0.693, 0.662, 0.611, 0.548)),
-             (15.0, (0.803, 0.748, 0.721, 0.676, 0.607)),
-             (25.0, (0.798, 0.753, 0.726, 0.682, 0.605)),
-             (1e9, (0.804, 0.746, 0.734, 0.714, 0.648)))
+# S012 priors: measured again on the newest rounds (was rounds 1-4: .594 .461 .431 .389 .306 / .769 .693 .662 .611
+# .548 / .803 .748 .721 .676 .607 / .798 .753 .726 .682 .605 / .804 .746 .734 .714 .648). 6-10 and 10-15 bb: our own
+# first-in shoves in r9 and r11 (r11 double; 33,000 and 59,000 shoves; the field's shoves agree within 0.02).
+# 6 bb or less: mean of ours and the field's. 15 bb+: the field's shoves in r9-r11 (we do not shove there).
+# With 2-4 behind at 6-10 bb everyone folds 3-4 points less often than this table said.
+P_ALLFOLD = ((6.0, (0.620, 0.410, 0.370, 0.310, 0.255)),
+             (10.0, (0.776, 0.650, 0.634, 0.581, 0.548)),
+             (15.0, (0.829, 0.740, 0.724, 0.678, 0.643)),
+             (25.0, (0.884, 0.787, 0.773, 0.732, 0.700)),
+             (1e9, (0.901, 0.832, 0.810, 0.795, 0.723)))
 JAM_HAZ = tuple((lim, tuple(-log(p) for p in row)) for lim, row in P_ALLFOLD)
 ICM_SPLIT = 1.9  # P(one board each) = ICM_SPLIT * e * (1 - e): see _allin_ev.
 ICM_LO, ICM_HI = 3, 6  # Players alive for which the exact calculation is used (heads-up is chip EV, 7-8 keep S008).
@@ -452,9 +596,11 @@ def icm_shove(st, h, behind, mine, blinds, callers, row, pay):
 
 
 def shove_gain(state, m, my, row, waiting, bb):
-    """icm_shove on the live state: the all-fold hazard for the jam size against each seat behind is split 3 : 2 : 1
-    between big blind, small blind and the other seats (STRATEGY.md 3.4: blinds call 14-20%, others 8%) and scaled by
-    the seat's own call-a-jam counter."""
+    """icm_shove on the live state: the all-fold hazard for the jam size against each seat behind is split
+    2.1 : 1.45 : 1 between big blind, small blind and the other seats and scaled by the seat's own call-a-jam counter.
+    S012 priors (was 3 : 2 : 1 from rounds 1-4): calls of OUR first-in shoves in rounds 9-11, first action with nobody
+    in yet: 18.1 / 12.2 / 8.5% at 6-10 bb (50,000 / 37,000 / 31,000 chances) and 13.7 / 9.5 / 6.7% at 10-15 bb
+    (51,000 / 41,000 / 45,000)."""
     live = [s for s in state.seats if s.status != "busted"]
     st = [s.stack for s in live]
     mine = my.stack + my.bet
@@ -464,7 +610,7 @@ def shove_gain(state, m, my, row, waiting, bb):
         if s.seat == state.seat:
             h = j
         elif s.seat in waiting:
-            u = 3.0 if s.bet >= bb else 2.0 if s.bet > 0 else 1.0
+            u = 2.1 if s.bet >= bb else 1.45 if s.bet > 0 else 1.0
             wsum += u
             v = seat_stat(m, s.seat)
             tj = s.stack + s.bet
@@ -494,11 +640,21 @@ OPEN = {0: 1.0, 1: 0.72, 2: 0.50, 3: 0.38, 4: 0.30, 5: 0.24, 6: 0.19, 7: 0.15, 8
 # 5%-of-range bin crosses zero. 15-25 bb (rounds 6-8): the opens these caps fold made -0.19 / -0.20 / -0.34 / -0.37 /
 # -0.42 bb a hand with 2 / 3 / 4 / 5 / 6 behind (47,277 hands, -0.25 +/- 0.02 overall, negative in each round) and
 # -0.20 points of equity against +0.06 for the hands we folded there.
-OPEN_15 = {2: 0.22, 3: 0.16, 4: 0.13, 5: 0.11, 6: 0.09}
+# S012 priors: the caps above sat where the CHIPS cross zero. In tournament points over a fold (rounds 7-9 and 11,
+# 114,000 raises) the crossing is tighter, and the field now re-raises an open more often than in rounds 7-8 (big
+# blind at 15-25 bb 19.6 -> 24.2%, at 40 bb+ 14.2 -> 18.8%). Bands these caps now fold, points per raise, all four
+# rounds / r9+r11: button 15-20 bb 13-22% -0.18 / -0.24 (n=4,516); button 20-25 bb 22-27% -0.18 / -0.17 (n=1,589);
+# 3 behind 11-16% -0.32 / -0.28 (n=4,178); 5 behind 9-11% -0.38 / -0.68 (n=1,046). 4 and 6 behind stay (9-13% -0.06
+# +/- 0.07 and 5-9% -0.14 +/- 0.12). The points maximum is tighter still (0.11 / 0.12 / 0.08 / 0.10 / 0.05 / 0.05 for
+# button 15-20, button 20-25, 3, 4, 5, 6 behind), but the bands in between are within 1.5 standard errors of 0.
+OPEN_15 = {2: 0.13, 3: 0.11, 4: 0.13, 5: 0.09, 6: 0.09}
+OPEN_15_BTN20 = 0.22  # Button at 20-25 bb (was 0.27).
 # 25-40 bb, 5+ alive (deep ranking, rounds 7-8): the opens these caps fold made -0.13 / -0.27 / -0.20 / -0.42 bb with
 # 3 / 4 / 5 / 6 behind (11,354 hands, -0.22 +/- 0.05; -0.13 points of equity against +0.03 for folding).
 # The button stays at 50% (0.50-0.80 broke even), and 40 bb+ is unchanged (its marginal bins made -0.1 to +0.2).
-OPEN_25 = {3: 0.22, 4: 0.14, 5: 0.10, 6: 0.08}
+# S012 priors, same sample in points: 3 behind 14-22% -0.10 +/- 0.04 (n=3,320; r9+r11 -0.18); 4 behind 11-14%
+# -0.14 +/- 0.05 (n=2,186; r9+r11 -0.20); 6 behind 7-8% -0.34 +/- 0.14 (n=730); 5 behind 5-10% -0.03 +/- 0.06 (stays).
+OPEN_25 = {3: 0.14, 4: 0.11, 5: 0.10, 6: 0.07}
 
 
 def behind(state):
@@ -526,24 +682,46 @@ def position(state):
 # Stats list per seat: [unopened_chances, opens, faced_3bet, folded_to_3bet,
 #                       first_actions, shoves, faced_shove, called_shove]
 
-PRIOR_OPEN = {"5+": 0.25, "3-4": 0.40, "HU": 0.58}
-PRIOR_SHOVE = {"5+": 0.03, "3-4": 0.12, "HU": 0.24}
-PRIOR_F3 = 0.61
-PRIOR_CALLJAM = 0.19  # S011: field mean of the call-versus-shove counters in rounds 7-8 is 0.193 (was 0.27)
+# S012 priors: every prior below is the field's value in rounds 9-11 (opponent seats, 30,000 tables, counted exactly as
+# update_stats counts). Old values (practice rounds): open .25 / .40 / .58, shove .03 / .12 / .24, fold to a re-raise .61.
+#   open: 5+ alive .253 / .257 / .242 (r9 / r10 / r11), 3-4 alive .443 / .446 / .444, heads-up .695 / .719 / .703.
+#   shove: .033 / .035 / .034, .134 / .134 / .141, .269 / .280 / .277.
+#   opener folds to the first re-raise: .708 / .711 / .683 / .682 / .681 in r7..r11 (to a re-shove it must call
+#     10-15 bb for: 74 -> 70%; 15-25 bb: 79 -> 76%).
+#   call or raise after a shove: .192 / .194 / .197 / .201 / .202 in r7..r11, up in every round, so the prior is the
+#     r11 value plus half the mean step (one round ahead, +0.001).
+PRIOR_OPEN = {"5+": 0.25, "3-4": 0.44, "HU": 0.70}
+PRIOR_SHOVE = {"5+": 0.034, "3-4": 0.135, "HU": 0.275}
+PRIOR_F3 = 0.68
+PRIOR_CALLJAM = 0.203
 PRIOR_W = 8.0
 
 # S008 adaptive. Extra counter pairs per seat (chances, times it happened), appended to the eight above:
 #   8,9 big blind's first action against one non-all-in raise / folded   10,11 first action against one raise / 3-bet
 #   12,13 faced a flop bet / folded   14,15 faced a turn or river bet / folded   16,17 could bet (no bet yet) / bet
 #   18,19 saw a flop / showed down
+# S012 heads-up reads (hands of 25 bb or less; the "expected" sums are in sixteenths so that they fit a byte):
+#   20,21 calls of a first-in shove as the big blind / calls expected at the field's rate for those stacks (HU_C0)
+#   22,23 first-in shoves as the small blind / shoves expected at equilibrium for those stacks (HU_EQ_SHOVE)
+#   24,25,26 faced a first-in small raise as the big blind (any stack) / folded / re-raised
 # Priors are the r7+r8 field means over 148k opponent seats; each weight is the prior weight that best predicts a seat's
 # later actions from its first 20-40 hands (Brier score). Team sd and chances per seat in 40 hands in brackets.
-NS = 20
+NS = 27
 ACT = ("fold", "check", "call", "raise")
-P_BBF, W_BBF = 0.63, 8.0    # [sd 0.19, 3.5 chances] a 40-hand sample cuts the error 4.4%; best weight 6-8.
-P_3B, W_3B = 0.12, 16.0     # [sd 0.10, 15 chances] error -2.1%; best weight 16.
+# S012 priors, r7 / r8 / r9 / r10 / r11 pooled over opponent actions: big blind folds to one raise .623 / .606 / .604 /
+# .596 / .591 (down in every round: r11 scaled to the old definition is 0.605, one more half step gives 0.60);
+# re-raise of one raise .114 / .119 / .120 / .139 / .139 (0.12 -> 0.14); fold to a turn or river bet .303 / .290 /
+# .304 / .303 / .335 (0.30 -> 0.31); fold to a flop bet .397 / .374 / .388 / .367 / .390 and bet frequency .428 / .424 /
+# .424 / .407 / .426 did not move. A_BBF and A_3B keep the r7+r8 means: steal_adjust was fitted in absolute terms
+# around them, so a seat we know nothing about is now expected to fold its big blind 3 points less and to re-raise
+# 2 points more often than the seats that fit was made on. What that folds at 40 bb+ with 5+ alive (20-28% of hands
+# with 3 behind, 15-22% with 4, 11.5-18% with 5, 9-14% with 6) made -0.11 / -0.05 / -0.06 / -0.03 points per raise
+# over a fold in r9+r11 (n=1,402 / 2,191 / 1,779 / 3,136; r7+r8: -0.01 / -0.02 / -0.04 / -0.06).
+P_BBF, W_BBF = 0.60, 8.0    # [sd 0.19, 3.5 chances] a 40-hand sample cuts the error 4.4%; best weight 6-8.
+P_3B, W_3B = 0.14, 16.0     # [sd 0.10, 15 chances] error -2.1%; best weight 16.
+A_BBF, A_3B = 0.63, 0.12
 P_FFB, W_FFB = 0.385, 6.0   # [sd 0.18, 1.5 chances] error -3.1%; best weight 6.
-P_LFB, W_LFB = 0.30, 12.0   # [sd 0.13, 1.6 chances] error -1.3%; best weight 12. Team-level correlation with the flop: 0.70.
+P_LFB, W_LFB = 0.31, 12.0   # [sd 0.13, 1.6 chances] error -1.3%; best weight 12. Team-level correlation with the flop: 0.70.
 P_BET, W_BET = 0.43, 10.0   # [sd 0.18, 6 chances] error -5.7%; best weight 8-12.
 # Showdown frequency (18,19) is tracked but drives nothing: sd 0.09, best weight 32-64, error -0.3%.
 
@@ -563,7 +741,7 @@ def rate(num, den, prior):
 
 # Memory layout (S008): [MAGIC, seats n, n * NS counter bytes (0-255), JSON {"k": stacks, "p": parse state}]. The counters
 # went from 64 to 160 numbers; as JSON that costs 9 us more per call than the whole S007 memory, as bytes it costs less.
-MAGIC = 0xA8
+MAGIC = 0xA9  # S012: 27 counters per seat (0xA8 had 20).
 SEAT_KEYS = tuple(str(i) for i in range(256))
 ZEROS = bytes(NS)
 
@@ -584,7 +762,12 @@ def load_memory(memory, state):
     if m is None:  # Empty, cut, corrupt or old-shape (S007 JSON) memory: start over.
         m = {"s": {}, "k": {}, "p": None}
     try:
-        update_stats(m, state)
+        if len(state.events) > 1200:
+            # Optional verifier guard: a backlog this long (two seats min-raising each other 500 bb+ deep) costs more
+            # than the decision budget at 0.3-0.45 us an event, so its reads are dropped. Never reached at 100 bb.
+            m["p"] = None
+        else:
+            update_stats(m, state)
     except Exception:
         m["p"] = None
     return m
@@ -609,7 +792,7 @@ def update_stats(m, state):
         kind = e.kind
         if kind == "hand":
             p = {"pre": 1, "r": [], "a": [], "j": None, "cj": [], "f3": 0,
-                 "bb": None, "bl": 0, "in": [], "st": 0, "b": 0, "sd": []}
+                 "bb": None, "bl": 0, "in": [], "st": 0, "b": 0, "sd": [], "h": 0}
         elif kind == "stack" and e.seat is not None:
             stacks[str(e.seat)] = e.amount
         elif not p:
@@ -623,6 +806,28 @@ def update_stats(m, state):
                 st = stats[s] = [0] * NS
             if p["pre"]:
                 if s not in p["a"]:
+                    h = p.get("h")
+                    if h:  # S012: the big blind's answer to a heads-up first-in shove (h > 0) or small raise.
+                        if h > 0:
+                            st[20] += kind != "fold"
+                            st[21] += h
+                        else:
+                            st[24] += 1
+                            st[25] += kind == "fold"
+                            st[26] += kind == "raise"
+                        p["h"] = 0
+                    elif not p["a"] and s in p["in"] and s != p["bb"] and p["bl"] > 0:
+                        # S012: the first seat to act posted a blind, so the hand is heads-up and this is the small
+                        # blind (with three or more alive the first seat to act has posted nothing).
+                        x = min(stacks.get(s, start), stacks.get(p["bb"], start)) / p["bl"]
+                        jam = kind == "raise" and e.amount >= 0.9 * x * p["bl"]
+                        if x <= 25:
+                            st[23] += int(16 * hu_lin(HU_EQ_SHOVE, x) + 0.5)
+                            if jam:
+                                st[22] += 1
+                                p["h"] = int(16 * hu_lin(HU_C0, x) + 0.5)
+                        if kind == "raise" and not jam:
+                            p["h"] = -1
                     p["a"].append(s)
                     st[4] += 1
                     nr = len(p["r"])
@@ -717,16 +922,22 @@ def steal_adjust(state, m, k, bb, alive):
         return 1.0
     x = 0.0
     for s in waiting:  # Excess 3-bet probability behind us.
-        x -= 2.0 * (est(seat_stat(m, s.seat), 10, P_3B, W_3B) - P_3B)
+        x -= 2.0 * (est(seat_stat(m, s.seat), 10, P_3B, W_3B) - A_3B)
     lo, hi = 0.70, 1.10
     if k <= 2:
         big = max(waiting, key=lambda s: s.bet)
         if big.bet >= bb:
-            d = est(seat_stat(m, big.seat), 8, P_BBF, W_BBF) - P_BBF
+            d = est(seat_stat(m, big.seat), 8, P_BBF, W_BBF) - A_BBF
             if k == 1:  # 0.88 of hands at the prior (S006), 0.40 against a big blind expected to fold 42%, 0.97 at 67%+.
-                x += 2.6 * d
+                # S012 priors: measured from the new prior, so an unknown big blind still gets 0.88 less the re-raise
+                # term. Our small-blind raises in r9+r11 with the 78-88% band still made +0.05 +/- 0.02 points over a
+                # fold at 40 bb+ (n=1,183) and the 63-72% band +0.06 +/- 0.04 at 15-25 bb (n=809), 5+ alive.
+                x += 2.6 * (d + A_BBF - P_BBF)
                 lo = 0.45
             else:  # Button: 0.40 of hands against an unknown big blind (S007: 0.50), 0.22 at 55%, 0.60 at 72%+.
+                # S012 priors: d is measured from the r7+r8 mean, so an unknown big blind (0.60) now gives about 0.29.
+                # Our button raises with the 29-40% band, points over a fold: at 40 bb+ +0.02 +/- 0.02 in r7+r8 and
+                # -0.03 +/- 0.01 in r9+r11 (n=3,145); at 25-40 bb -0.01 and -0.09 +/- 0.03 (n=1,896).
                 x += 4.5 * d - (0.35 if alive <= 5 else 0.20)
                 lo, hi = 0.45, (1.0 if alive <= 5 else 1.25)
     return max(lo, min(hi, 1.0 + x))
@@ -780,6 +991,94 @@ def sh_open_cap(alive, k, eff_bb, bubble, covers):
     return None
 
 
+def blind_3bet_wide(state, big, opener, mine, bb, alive, eff_bb, open_rate, f3):
+    """S012: share of hands a blind 3-bets (3x, not all-in) over ONE open with nobody else in, above 25 bb, by the
+    opener's seat (players left behind him when he raised: 1 small blind, 2 button, 3 cutoff, 4 hijack, 5+ early).
+    Rounds 9 and 11 for the field, rounds 7-9 and 11 for us; 5+ alive unless stated; tournament points against a fold
+    in the same cell (a 3-bet that is given up costs 2.2 points at 25-40 bb and 1.1 at 40 bb+, an open that folds
+    wins 1.25 and 0.65, so a hand that never wins once the opener continues needs 63-64% folds).
+    - Openers fold to a big-blind 3-bet 85-87% from the small blind, 79-81% from the button, 72-75% from the cutoff,
+      65-68% from the hijack and 58-62% from earlier seats (79% over the three late seats in every round from 7 to 11).
+      Size moves that little (button: 77 / 79 / 81 / 83% at 2.5x / 2.7x / 3x / 3.5x), so the size stays 3x.
+    - Our own big-blind 3-bets against small blind, button and cutoff opens (13,744; S005/S006 chose the top 21% by the
+      Chen rank) earned +0.48 to +0.81 a hand at 25-40 bb and +0.30 to +0.39 at 40 bb+ in every deep-rank band under the
+      top 6%, the bottom 60% of the deep ranking included (1,645 hands). Against the hijack +0.20 to +0.56 and +0.06 to
+      +0.24; against earlier seats the bands under the top 18% made -0.13 to +0.10 and -0.02 to +0.07.
+    - Teams that 3-bet half or more of their big blinds (15 team-rounds, six of round 11's 15 best) 3-bet 78-87% against
+      these three seats and average +0.13 / +0.19 / +0.27 points per spot against cutoff / button / small blind at
+      25-40 bb and +0.03 / +0.12 / +0.14 at 40 bb+. The 15 best 3-bet 48-54% for -0.08 / +0.03 / +0.07 and -0.03 /
+      +0.03 / +0.07; we (21%) made -0.21 / -0.15 / -0.15 and -0.10 / -0.06 / -0.06. The hands between the 15 best
+      teams' 50% and those teams' 80% earned +0.5 to +0.7 each at 25-40 bb and +0.15 to +0.29 at 40 bb+; against the
+      hijack the band from 32% to 56% earned +0.10 / -0.04, against earlier seats the band from 28% to 50% -0.03.
+    - 3-4 alive, big blind: the 15 best 3-bet 47-55% for -0.03 to +0.08 a spot against button and small blind (cutoff
+      -0.11), we 25-27% for -0.06 to -0.22 (cutoff -0.27); the band between earned +0.4 to +1.2 (cutoff +0.23).
+    - Small blind: the 15 best 3-bet 33% against the button and 32% against the cutoff (15-19% against the hijack
+      and earlier), we 17%; the band between earned +0.34 / +0.25 (button) and +0.31 / +0.20 (cutoff), and the next one
+      up to 52-55% against the button +0.49 / +0.43. Beyond 32% against the cutoff: -0.09 / +0.01. With 3 alive they
+      3-bet 42%, with 4 alive 33-34% (we 18%); the band between earned +0.24 and +0.09 to +0.40.
+    Flat calls stay out: above 25 bb they lost 0.08-0.22 points to a fold for us and made +0.02 to +0.04 for the 15 best.
+    Thirteen of 103 teams fold under half the time to these 3-bets (nine of them 26%), so the range is scaled to nothing
+    against an opener seen to do that, and down against openers seen to open under 18% of their chances. The fold
+    estimate starts at PRIOR_F3 (0.68 since the S012 priors, weight 8): one re-raise answered without a fold leaves
+    the whole range, two leave 44% of it, three nothing (with the old prior of 0.61, which this rule was first
+    tested with: 42% after one, nothing after two). Against the 26%-folders that is the Bayes answer too: after one
+    non-fold an opener is still a normal folder two times in three."""
+    if eff_bb <= 25 or alive < 3:
+        return 0.0
+    nf, raised = 0, False
+    for e in state.history:
+        kind = e.kind
+        if kind == "call":
+            return 0.0
+        if kind == "raise":
+            raised = True
+        elif kind == "fold" and not raised:
+            nf += 1
+    op = next((s for s in state.seats if s.seat == opener), None)
+    if op is None or op.status != "active" or min(mine, op.stack + op.bet) <= 25 * bb:
+        return 0.0
+    ob = alive - 1 - nf
+    if big:
+        if alive >= 5:
+            w = 0.85 if ob <= 1 else 0.80 if ob <= 3 else (0.40 if eff_bb < 40 else 0.32) if ob == 4 else 0.0
+        else:
+            w = 0.60 if ob <= 2 else 0.50
+    elif alive >= 5:
+        w = 0.50 if ob == 2 else 0.32 if ob == 3 else 0.0
+    else:
+        w = 0.36 if alive == 3 else 0.30
+    return w * min(1.0, open_rate / 0.18) * max(0.0, min(1.0, (f3 - 0.50) / 0.10))
+
+
+# ---- S012 wildcard: one rare line the base never takes. It is deterministic (no RNG, no state); where the line
+# is taken only part of the time, the cards and the hand number pick the hands through wild().
+# TRAP (limp, then get all the chips in). Rounds 9-11: the first-in limps of the one top team that limps ("Poker is
+# all you need", second over the three rounds; shown hands AA/KK/QQ/JJ/TT) were raised 75-78% of the time at every stack
+# depth, and at 15 bb or less a shove followed 49% of them. In the cells of this rule (non-blind seat, 2-4 players
+# behind, 3-6 alive) their limps made +2.35 +/- 0.29 points a hand at 6-15 bb (n = 541) and +2.20 +/- 0.24 at 15-25 bb
+# (n = 470), and as much with our bot not among the players behind them (+2.13 and +2.28), so it is not our own leak.
+# The hands this rule limps made, in our real play of rounds 6-9 and 11 (a shove at 15 bb or less, a small raise
+# above), +1.26 +/- 0.03 (n = 15,425) and +1.60 +/- 0.05 (n = 12,312): the limp reaches a showdown 59-68% of the time,
+# the shove 27-29%. Their line after the limp: call a shove 80% (+3.3 points), shove over a small raise (+1.7 to
+# +2.7), unraised +1.0 to +1.6. At 25-40 bb the two lines are equal (+1.73 +/- 0.30 against +1.67) and with 7-8 alive
+# the limp is not better (+0.70 against +0.69). Exact ICM asks for a pot share of 0.44-0.48 to call a shove after the
+# limp, bubble included (half of all-ins split the boards); the range has 0.55-0.79 against the top 30-100% of hands.
+# Local, per trap hand against the base's shove or raise, four mixes: +1.36 +/- 0.40 and +0.95 +/- 0.45 points (the
+# local opponents raise our limp 83-97% of the time, more than the field).
+TRAP_RANK = 0.93      # Top 7% by all-in rank at 6-15 bb (AA-JJ, most TT, the best ace-high hands): every such hand.
+TRAP_RANK_25 = 0.95   # Top 5% at 15-25 bb (AA-QQ, most JJ), and only TRAP_PCT_25 of those hands: the gain there is
+TRAP_PCT_25 = 50      # +0.60 +/- 0.24 a hand (+0.36 +/- 0.31 with 5-6 alive) against +1.08 +/- 0.29 at 6-15 bb.
+# The candidate's second line, a pot-size river "lock bet" with a straight or better on one board and no pair on the
+# other, is not merged: the S012 one-board bets in decide_postflop already bet that class for 0.75 pot when checked
+# to, into a checked-through turn or behind our own turn bet, and the one spot they leave out (a lead into the turn
+# bettor) is where the field folds 19-22% and raises 16-18% (rounds 9-11).
+
+
+def wild(state, salt):
+    """0-99 from our cards, the hand number and `salt`: the same answer every time it is asked within one hand."""
+    return crc32(("%s%d%s" % ("".join(sorted(state.cards)), state.hand_number, salt)).encode()) % 100
+
+
 def decide_preflop(state, m):
     """Ranges as hand percentiles: wider with fewer players left to act, better pot odds and
     shorter stacks; push or fold when short. Calling and 3-betting ranges follow the
@@ -818,11 +1117,18 @@ def decide_preflop(state, m):
             # (fold -0.5: keep 88%), but -0.45 to -0.52 at 15-25 bb (equal to folding), so 15-25 bb goes back to 72%.
             frac = max(frac, 0.88)
         frac0 = frac  # Before the caps below: the S008 adaptive multiplier was measured against this range.
+        if (limpers == 0 and 2 <= k <= 4 and 3 <= alive <= 6 and 6 < eff_bb <= 25 and len(others) == k
+                and state.can("call")):
+            # S012 trap (numbers above TRAP_RANK): limp the top hands from a non-blind seat; the continuation is in
+            # the facing-a-raise branch below. len(others) == k: nobody is all-in from a blind.
+            rk = pf_row(state.cards)[7]
+            if rk >= TRAP_RANK if eff_bb <= 15 else (rk >= TRAP_RANK_25 and wild(state, "t") < TRAP_PCT_25):
+                return Action.call()
         if alive >= 3 and k >= 2 and jam_zone < eff_bb < 40:
             if eff_bb < 25:  # The button's zero crossing is 0.80 at 15-20 bb and 0.70-0.75 at 20-25 bb.
-                frac = min(frac, 0.27 if k == 2 and eff_bb >= 20 else OPEN_15.get(k, 0.09))
+                frac = min(frac, OPEN_15_BTN20 if k == 2 and eff_bb >= 20 else OPEN_15.get(k, 0.09))
             elif alive >= 5 and k >= 3:
-                frac = min(frac, OPEN_25.get(k, 0.08))
+                frac = min(frac, OPEN_25.get(k, 0.07))
         sh_cap = None
         if alive <= 4 and k >= 2:  # S008 short-handed: cutoff and button ranges (numbers in sh_open_cap).
             sh_cap = sh_open_cap(alive, k, eff_bb, alive == sum(1 for p in state.config.payouts if p > 0) + 1,
@@ -851,6 +1157,12 @@ def decide_preflop(state, m):
                 width = min(1.0, chart(SHOVE_PTS, eff_bb, 1 if alive <= 2 else k) * cjf)
                 if eff_bb <= 3:
                     width = max(width, 0.60)  # About to be blinded out: under 3 bb the bands down to 0.4 break even.
+                if alive == 2 and waiting:
+                    # S012 heads-up: the best response to this big blind's call frequency (solver table) instead of
+                    # 100% x the table-wide call counter. At the field's call rate it is 100% up to 10 bb, 95% at 12 bb
+                    # and 79% at 15 bb; against a seat calling like the 15 best teams 86% at 4-6 bb, 78% at 8-10 bb
+                    # and 67% at 12-15 bb, where shoving everything gives up 0.02-0.06 bb a hand.
+                    width = hu_br(HU_SHOVE_BR, eff_bb, hu_call_rate(seat_stat(m, waiting[0]), eff_bb))
             if sh_cap is not None:
                 # S008 short-handed: covered on the bubble, the cutoff and button shove no wider than the capped range
                 # gave in the tested candidate (cutoff about 9-13% at 8-15 bb and 25-30% under 8 bb, button 27-43% at
@@ -880,6 +1192,14 @@ def decide_preflop(state, m):
                     go = True
             if go:
                 return jam()
+        elif (alive == 2 and k == 1 and not limpers and eff_bb <= HU_JAM_MAX and state.can("raise")
+              and (hu := hu_open(seat_stat(m, next((s.seat for s in state.seats if s.seat != state.seat
+                                                     and s.status == "active"), -1)), pf_row(state.cards), eff_bb))):
+            # S012 heads-up small blind at 15-21 bb, hand under the top 22%: shove or fold when that beats the small
+            # raise against this big blind (numbers at HU_JAM_MAX). At the field's rates: shove the 28-78th
+            # percentile, fold below; against a big blind that folds to small raises the S011 raise stays.
+            # Verifier fix: with small blind == big blind the small blind has a free check and no fold is offered.
+            return jam() if hu > 0 else fold_or_check(state)
         elif pct >= 1 - (frac if alive <= 2 or not k or limpers or pct >= 1 - 0.45 * frac0 or pct < 1 - 1.25 * frac0
                          else min(frac if frac < frac0 else 0.97, frac0 * steal_adjust(state, m, k, bb, alive))):
             # S008 adaptive: steal_adjust is only computed when it can decide; a capped range is never widened by it.
@@ -890,6 +1210,13 @@ def decide_preflop(state, m):
         return Action.fold()  # Never limp: open-limping is the strongest marker of losing bots (rho -0.65).
 
     # Facing a raise (or a shove).
+    for e in state.history:
+        if e.kind == "raise":
+            break
+        if e.kind == "call" and e.seat == state.seat:
+            # S012 trap: we limped (the only limp this bot ever makes with chips behind) and were raised. All in:
+            # a call when the raise is a shove, a shove over a small raise.
+            return jam()
     # S007 fix: the engine reports to_call even when it exceeds our stack, so price the call on the chips we can
     # actually put in and win (short stacks were folding calls at 5:1 and better).
     cost = min(to_call, my.stack)
@@ -938,14 +1265,35 @@ def decide_preflop(state, m):
                else "SB" if my.bet > 0 else "cold")
         lo, cap = CALL_PTS[sit][0 if risk_bb < 6 else 1 if risk_bb < 10 else 2 if risk_bb < 15 else 3 if risk_bb < 25 else 4]
         if risk_bb >= 40:
-            lo = cap = 0.04 if bk == "HU" else 0.025  # S005: calls of 40 bb+ lost 2.77 bb each.
+            # S005: calls of 40 bb+ lost 2.77 bb each. S012 priors: after our own open, the top 1.5% only (RE_40).
+            lo = cap = 0.04 if bk == "HU" else RE_40 if sit == "re" else 0.025
+        if sit == "HU" and len(raise_seats) == 1 and my.bet + cost <= 25 * bb:
+            # S012 heads-up big blind against a first-in shove: call at least the best response to this seat's shove
+            # frequency, taken as equilibrium x its own ratio of shoves made to shoves expected (counters 22, 23
+            # without this hand's shove; the field's ratio of 0.9 until it has shown more). Equilibrium calls 99 /
+            # 91 / 77 / 67 / 54 / 45% at 3 / 4 / 5 / 6 / 8 / 10 bb and the 15 best teams 87 / 77 / 66 / 56 / 48 / 39%;
+            # S011's floors (70% under 7 bb, 45% at 7-11 bb) stay as the minimum, so this adds calls at 2-4 and 7-9 bb
+            # against an unknown seat and wider calls against a seat that shoves more than equilibrium. Our own calls
+            # in rounds 7-11 against a fold (-1 bb): at 2-3.5 bb every rank band from the 20th percentile up made
+            # -0.67 to +0.24 bb (we folded 2,500 such hands); at 7-9 bb the 50-60th percentile made +0.46 (156 calls,
+            # 644 folds) and the 40-50th -1.22 (68). At 12 bb+ the field shoves under half the equilibrium frequency
+            # with hands no stronger (the best teams' calls at 13-25 bb earn +2.8 to +3.2 bb each). S011's floors stay as
+            # the minimum there too, and the solver value still lifts the cap: an unknown shover is called 26.5 / 25.0 /
+            # 23.7% at 16 / 17 / 18 bb where S011 called 22%.
+            sbb = (my.bet + cost) / bb
+            fq = hu_lin(HU_EQ_SHOVE, sbb)
+            seen = (m["p"].get("h") or 0) if m["p"] else 0  # This hand's raise is already in the counters.
+            lam = ((sl[22] - (seen > 0) + HU_WF * HU_LAM)
+                   / (max(0, sl[23] - (int(16 * fq + 0.5) if seen else 0)) / 16.0 + HU_WF))
+            hx = hu_br(HU_CALL_BR, sbb, min(1.0, lam * fq))
+            lo, cap = max(lo, hx), max(cap, hx)
         # S008 adaptive, on the shover's record before this hand: (shoves + 0.44) / (first actions + 8); field mean 5.5%.
         # r7+r8, chip return of OUR CALL itself per chip risked. Risk 8-25 bb with a top 10-20% hand: -2% against a seat
         # with under 3% in 25+ hands (n=2,497), +4% against the middle (n=2,307), +12% against 8%+ (n=1,069); a top-10%
         # hand returned +39 to +44% against all three. Risk under 8 bb with a hand below the top 35%: -7% / 0% / +13%.
         # Merged on the CALL_PTS floor and cap: a rare shover lowers the cap, a frequent one raises it (under 25 bb).
         cur = 1 if m["p"] and m["p"].get("j") == str(last) else 0  # This hand's shove is already in the counters.
-        jr = (sl[5] - cur + 0.44) / (sl[4] - cur + 8.0)
+        jr = (sl[5] - cur + 0.47) / (sl[4] - cur + 8.0)  # S012 priors: the field mean is 5.9% in rounds 9-11 (was 5.5%).
         if sl[4] - cur >= 25 and jr < 0.03:
             if bk != "HU" and cap > 0.10:  # S011: never cut the top 10% of hands (the cut folded KK and QQ to a tight shover).
                 cap *= 0.6 if risk_bb >= 8 else 0.8
@@ -1061,12 +1409,14 @@ def decide_preflop(state, m):
                 # Scaled down against openers seen to open under 18% of their chances (field average 25%).
                 reraise = max(reraise, (0.38 if eff_bb <= 25 else 0.28 if eff_bb < 40 else 0.24 if alive >= 5 else 0.26)
                               * min(1.0, open_rate / 0.18))
+                reraise = max(reraise, blind_3bet_wide(state, True, opener, mine, bb, alive, eff_bb, open_rate, f3))
             defend = max(defend, reraise)
         elif raisers == 1 and 0 < my.bet < bb and bk != "HU" and f3 >= 0.45 and high_bet <= 3.5 * bb:
             # S008: small-blind 3-bets in the band this floor adds earned +1.49 / +1.39 / +0.50 bb at 25 bb or less /
             # 25-40 / 40+ (fold -0.5; the field folds 73-78% to them). At 40 bb+ only with 5+ alive.
             reraise = max(reraise, (0.32 if eff_bb <= 25 else 0.24 if eff_bb < 40 else 0.19 if alive >= 5 else 0.0)
                           * min(1.0, open_rate / 0.18))
+            reraise = max(reraise, blind_3bet_wide(state, False, opener, mine, bb, alive, eff_bb, open_rate, f3))
             defend = max(defend, reraise)
         reraise = min(reraise, defend)
         if bk == "HU":  # Winners 3-bet 37% and fold only 45% heads-up; we folded 63%.
@@ -1095,6 +1445,19 @@ def decide_preflop(state, m):
             if sh > reraise:
                 reraise = sh
                 defend = max(defend, reraise)
+        if (bk == "HU" and raisers == 1 and state.seat not in raise_seats and eff_bb <= HU_RESHOVE_MAX
+                and high_bet <= 3.0 * bb and state.can("raise")):
+            # S012 heads-up big blind against one small raise: re-shove when it beats a fold by HU_RESHOVE bb, from
+            # the opener's fold rate (this seat's own record on the field's 62% under 13 bb and 76% at 13-25 bb, prior
+            # weight 4: 46% of these spots are against teams that fold 90% and 11% against teams that fold under
+            # half) and our pot share against the hands it calls with (numbers at HU_RESHOVE). At the field's fold
+            # rates that is every hand up to 22 bb; after one call of a re-raise only the hands that hold up.
+            op = next((s for s in state.seats if s.seat == opener), None)
+            if op is not None and op.stack >= 2.5 * op.bet:
+                fo = (so[3] + 4.0 * (0.62 if eff_bb < 13 else 0.76)) / (so[2] + 4.0)
+                share = pf_share(pf_row(state.cards), max(0.06, min(0.30, 0.5 * (1.0 - fo))))
+                if fo * high_bet / bb + (1.0 - fo) * eff_bb * (2.0 * share - 1.0) + 1.0 >= HU_RESHOVE:
+                    return jam()
         if raisers >= 2 and eff_bb >= 40:
             reraise = min(reraise, 0.025)  # S005: deep preflop stack-offs lost 6.4-8.3 bb each in round 6.
     if pct >= 1 - reraise:
@@ -1123,20 +1486,24 @@ def decide_preflop(state, m):
 
 
 def street_context(state):
-    """(raises on the current street, an opponent checked this street, last preflop raiser's seat)."""
+    """(raises on the current street, an opponent checked this street, last preflop raiser's seat,
+    raises on the previous street, that street's last raiser's seat)."""
     raises, checked, pfa, pre = 0, False, None, True
+    prev, pagg, agg = 0, None, None
     for e in state.history:
         k = e.kind
         if k == "board":
             if e.amount == 1:
-                pre, raises, checked = False, 0, False
+                prev, pagg = raises, agg
+                pre, raises, checked, agg = False, 0, False, None
         elif k == "raise":
             raises += 1
+            agg = e.seat
             if pre:
                 pfa = e.seat
         elif k == "check" and e.seat != state.seat:
             checked = True
-    return raises, checked, pfa
+    return raises, checked, pfa, prev, pagg
 
 
 def decide_postflop(state, m):
@@ -1156,7 +1523,8 @@ def decide_postflop(state, m):
     street = len(boards[0])  # 3 flop, 4 turn, 5 river
     strong2 = hi >= 0.78 and lo >= 0.44  # Two pair+ on one board and a real pair on the other.
     monster = hi >= 0.90 and lo >= 0.56  # Straight+ on one board, top pair+ on the other.
-    raises, checked, pfa = street_context(state)
+    raises, checked, pfa, prev, pagg = street_context(state)
+    xthru = prev == 0  # S012: the previous street was checked through.
     # S008 thin-value class: a pair with the board's pair or better on one board and second pair+ on the other, or trips+ with a
     # pair. r6 checked these behind for 0.69 pot, r7/r8 bet them for 0.83 (river) and 0.88 (turn). The hands added here
     # (0.55/0.42 instead of 0.56/0.44) win 0.65-0.67 of the pot when checked behind on the river, as much as the old class did.
@@ -1195,6 +1563,18 @@ def decide_postflop(state, m):
             size = 1.2 if sticky else 0.9  # River callers continue 54% vs a pot-size bet: size value up.
         elif strong2 or eq >= (0.66 if opponents == 1 else 0.72) or (sticky and eq >= 0.60):
             size = 0.8 if sticky else 0.6
+        elif opponents == 1 and hi >= 0.86 and (checked or xthru or pagg == state.seat):
+            # S012 one-board bets, heads-up (r3-r11). A checked-through showdown is usually one board each, so a fold wins
+            # the half we would have lost, and trips+ on one board is beaten on both only 3-7% of the time when called:
+            # what field bettors with trips+ and under second pair keep when called is flat in the bet size (0.59-0.65 of
+            # the pot from under 0.4 to over 1 pot), so the size with the most folds wins. Field folds to a river bet of
+            # 0.4-0.66 / 0.66-1 pot (r9-r11): 46-50% / 59% checked to after a checked-through turn, 41% / 53% when the
+            # turn bettor checks the river, 36% / 48% after calling a turn bet; led into after a checked-through turn
+            # 37-39% / 48%. Direct evidence, our r10 bot, which bet this class for half pot on every river: kept 0.70 of
+            # the pot checked to (n=926 and 213) and 0.56 first to act (882), where our other rounds' checks kept 0.55-0.60
+            # and 0.47-0.49. Turn: this class checked kept 0.56-0.63 checked to and 0.42-0.55 first to act. No lead into
+            # the previous street's bettor (the field folds 19-22% and raises 16-18% there): check and call.
+            size = 0.75
         elif opponents == 1 and thin and (checked or pfa == state.seat or sticky):
             # S005 thin value after a check: top-15 teams bet 51% of turns and 42% of rivers when checked to, we 23-25%.
             # S008: also first to act as the preflop raiser. r6-r8 at the 0.66 line, raiser first to act: bets kept 0.81 pot on
@@ -1202,6 +1582,38 @@ def decide_postflop(state, m):
             # As the preflop caller the same line shows no gain (0.57 against 0.51), so the caller still checks
             # (S008 adaptive: except against a seat that rarely folds, and then for 0.66 pot).
             size = 0.66 if sticky else 0.5
+        elif opponents == 1 and street == 5:
+            # S012 river, one board only, checked to or leading into a checked-through turn (share of the pot kept).
+            # Two pair / overpair TT+ with under second pair on the other board, bet for half pot by our r3, r4 and r10
+            # bots: 0.68-0.78 checked to after a checked-through turn (n=885), 0.58-0.66 after a turn bet (1,801),
+            # 0.47-0.68 leading into a checked-through turn (912); our r7-r11 checks kept 0.53-0.58, 0.50-0.60, 0.39-0.53.
+            # Top pair or a pair with the board's pair, the part of the class our r3/r4 bots bet (better kickers and more
+            # often a weak pair on the other board, so part of the gap is selection): 0.64-0.77 (n=145), 0.60-0.63 (424)
+            # and 0.63-0.70 (136), against 0.49, 0.41-0.46 and 0.35-0.37 for those rounds' checks. Field bettors of
+            # this class called at showdown keep 0.36-0.52 checked to and 0.26-0.37 leading, so with folds at
+            # 0.8 of the field rate (what the r10 bets got) a half-pot bet makes 0.61-0.71 and 0.42-0.49 against 0.49-0.56
+            # and 0.31-0.43 for our r7-r11 checks (which then fold to a bet 24-30% of the time). Not against a seat that
+            # rarely folds: called, this class keeps less than a check. Second pair only checked to after a checked-through
+            # turn (0.57 against 0.46). Not built: a weak pair or no pair as a bluff. The field folds 50% / 59% to 0.4-0.66
+            # / 0.66-1 pot after two checks, but only 38-53% to our own bets there, and the check-back already keeps
+            # 0.14-0.27 (no pair) and 0.35 (weak pair): no reliable gain.
+            if hi >= 0.78:
+                if checked or xthru:
+                    size = 0.66
+            elif not sticky and (checked or xthru) and (hi >= 0.55 or (hi >= 0.42 and checked and xthru)):
+                size = 0.5
+        elif (opponents == 1 and hi >= 0.55 and (hi >= 0.78 or not sticky)
+              and (checked or xthru or (hi >= 0.78 and pagg == state.seat))):
+            # S012 turn, one board only. Our r3/r4 bots bet these for 0.54 pot. Two pair / overpair TT+ kept 0.78-0.90
+            # checked to after a checked-through flop (n=1,445), 0.71-0.75 when the flop bettor checks to us (1,029),
+            # 0.79-0.80 checked to behind our own flop bet (1,314), 0.58-0.60 leading into a checked-through flop (1,586)
+            # and 0.35-0.40 leading after our own flop bet (3,358); our r7-r11 checks kept 0.54, 0.52, 0.50, 0.42, 0.26.
+            # Top pair or a pair with the board's pair: 0.77 (1,291), 0.61 (547), 0.75-0.79 (636) and 0.47-0.54 (1,209)
+            # against 0.51-0.53, 0.41-0.48, 0.55-0.56 and 0.36 for the same rounds' checks (the bet hands had better
+            # kickers and more often a weak pair on the other board: part of the gap is selection); leading after our own flop bet
+            # shows no gain (0.14-0.26 against 0.13), so that one stays a check. Field folds to a half-pot turn bet
+            # (r9-r11): 40% checked to after a checked-through flop, 46% when the flop bettor checks, 34% to a lead.
+            size = 0.6
         if size:
             return raise_to(state, high_bet + max(bb, int(pot * size))) or Action.check()
         return Action.check()
@@ -1214,6 +1626,12 @@ def decide_postflop(state, m):
     # S008 adaptive: more equity needed to call a seat that rarely bets (+0.06 at a 28% bet frequency), less against one
     # that bets most of the time (-0.03 at 50%+).
     shift = max(-0.03, min(0.06, 0.4 * (P_BET - betf)))
+    # S012 multi-street plan: two mediocre boards (no top pair on either, a pair on both) pass the average-equity test and
+    # then fold 37-56% of later streets. Our flop / turn calls of 0.33-0.66 pot with that class at a margin of 0.15-0.20
+    # lost 0.54 / 0.49 points each against folding (n=2,149 / 1,540), 0.20-0.25 lost 0.13 / 0.27, 0.25+ broke even or
+    # won; of 0.66 pot and more, -0.5 to -1.9. Top pair or better with nothing on the other board makes +0.06 to +1.2
+    # at the same margins.
+    soft = 0.10 if hi < 0.56 and lo >= 0.30 and bet_frac >= 0.33 else 0.0
     if raises >= 2 or (committing and alive >= 5 and odds > 0.25):
         # A postflop raise from this field is value (6-7% raise, 1% check-raise); early stack-offs need both boards.
         # S008: strong2 at any price and a straight+ on one board. r7/r8 field river callers in these spots: strong2 +19.9 bb
@@ -1221,26 +1639,38 @@ def decide_postflop(state, m):
         # +12.3 and +18.7. Our own r3/r4 calls on the flop/turn: strong2 +10 to +19 bb, straight+ +10. We folded 2,695 of these.
         # In tournament points (same callers against folding): strong2 +3.9 to +8.4 a call, straight+ +2.7 to +6.9, river trips +1.9.
         ok = monster or eq >= 0.80 or strong2 or hi >= 0.90 or (street == 5 and hi >= 0.86)
+        if not ok and street == 5:
+            # S012 (r7-r11 field river callers of a bet of 35%+ of their stack with 5+ alive, points per call against
+            # folding): top pair + pair-with-board-pair +2.0 (n=1,579), that pair on both boards +0.7 (2,866), overpair
+            # + second pair +1.1, two pair + nothing +0.4 / + weak pair +1.1 (not against pot-size bets: +0.08 / -0.05
+            # there). Facing a raise the same classes make +0.5 to +1.7. Still folds (-0.4 to -1.2): one pair with less.
+            ok = (lo >= 0.55 and hi >= 0.55) or (hi >= 0.70 and lo >= 0.42) or (hi >= 0.78 and bet_frac < 1.0)
     elif street == 5:
         if bet_frac >= 0.66:  # r1-r4: callers of 2/3 pot+ lost with two pair and worse; trips was break-even.
             # S008 (r7/r8 field callers of 2/3 pot+, bb per call): trips + nothing +4.0, two pair + second pair +3.7 to +5.9,
             # top pair + pair-with-board-pair +4.0; top pair or two pair with a dead second board stays a fold (-0.3 to -3.0).
             ok = hi >= 0.86 or (hi >= 0.78 and lo >= 0.42) or (hi >= 0.56 and lo >= 0.55)
+            # S012 by class and line (r7-r11 field callers, points per call): two pair or an overpair TT+ with nothing or
+            # a weak pair on the other board +0.30 / +0.39 at 0.66-1 pot (n=3,032; +0.08 / -0.05 at pot and over); a pair
+            # with the board's pair on both boards +0.31 after a checked-through turn and +1.3 when the bettor had
+            # called the turn, -0.10 against a bettor who also bet the turn (n=2,029).
+            ok = ok or (hi >= 0.78 and bet_frac < 1.0) or (lo >= 0.55 and (xthru or pagg == state.seat))
         elif bet_frac >= 0.33:
             # S005: our river fold was 50% against 42% for the top 15. S008: a pair with the board's pair (0.55) also calls
             # unless the other board is a weak pair: r7/r8 field callers +2.2 bb (other board nothing), +5.1 / +6.5 (second
             # pair / 0.55 there), -0.3 with a weak pair; second pair on both +2.5. We folded 1,962 of these.
-            ok = (hi >= 0.56 or lo >= 0.42 or (hi >= 0.55 and lo < 0.30)) and eq >= odds + 0.05 + shift
+            # S012: the weak-pair exception does not hold after a checked-through turn (+0.26 points, n=2,710).
+            ok = (hi >= 0.56 or lo >= 0.42 or (hi >= 0.55 and (lo < 0.30 or xthru))) and eq >= odds + 0.05 + shift
         else:
             ok = hi >= 0.56 or eq >= odds + 0.04 + shift
     elif street == 4:
         # S008 (r7/r8 turn calls against folding, heads-up): 2/3 pot+ with a margin of 0.10-0.20 lost 4.0 / 2.7 bb (n=1,265);
         # 0.33-0.66 pot with 0.10-0.15 lost 1.1 bb (n=1,389). Break-even at 0.20 and 0.15.
-        ok = eq >= odds + (0.20 if bet_frac >= 0.66 else 0.15 if bet_frac >= 0.33 else 0.10) + shift or hi >= 0.90
+        ok = eq >= odds + (0.20 if bet_frac >= 0.66 else 0.15 if bet_frac >= 0.33 else 0.10) + soft + shift or hi >= 0.90
     else:
         # S008 (r7/r8 flop calls against folding, heads-up): 2/3 pot+ with a margin of 0.05-0.20 lost 2.9 bb (n=2,643);
         # 0.33-0.66 pot with 0.05-0.15 lost 0.8-0.9 bb (n=4,285). Smaller bets stay at 0.06 (+0.6 bb and up).
-        ok = (eq >= odds + (0.20 if bet_frac >= 0.66 else 0.15 if bet_frac >= 0.33 else 0.06) + shift
+        ok = (eq >= odds + (0.20 if bet_frac >= 0.66 else 0.15 if bet_frac >= 0.33 else 0.06) + soft + shift
               or (eq >= odds and to_call <= bb) or hi >= 0.90)  # S011: never fold a made straight+ to one bet.
     if not ok and to_call >= my.stack and odds <= 0.25 and eq >= odds + 0.05:
         ok = True  # Short all-in call at a good price.

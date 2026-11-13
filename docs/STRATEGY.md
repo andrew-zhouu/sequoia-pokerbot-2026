@@ -651,3 +651,168 @@ Local gains overstate field gains (S005: +1.4 to +2.8 locally, +1.0 in the field
 The score is the average over about 10,000 tables per round, so extra variance per table does not move the rank; only a higher average does.
 The maximum-aggression file (S009: shove up to 20-25 bb from late seats, wider steals) tested 0.6 points worse. The aggression that pays in this field is
 re-raising from the blinds and heads-up (section 13.3), not open-shoving, which we already did two to three times as often as the best teams.
+
+## 14. The S012 build (2026-11-13): second pass on S011
+Method: six candidates built in parallel on frozen S011 (`bigblind`, `headsup`, `river`, `teamintel`, `wildcards`, `priors`) plus clones refitted to rounds 9-11; an integrator merged them one at a time
+behind a paired gate; three verifiers attacked the result (safety and latency, logic review, independent paired test). Data: rounds 7-11, newest first (round 10 for field rows only: our bot there was not this line).
+All "points" are tournament points (ICM) against a fold in the same cell unless stated. Code: `bot/agent.py`; file: `strategies/S012-second-pass-blinds-headsup-river-trap.md`.
+
+### 14.1 Blinds facing one open above 25 bb (`blind_3bet_wide`)
+- **An opener's fold rate to a big-blind 3-bet depends on the opener's seat, not on our size.** Small blind 85-87%, button 79-81%, cutoff 72-75%, hijack 65-68%, earlier 58-62%.
+  Over the three late seats it was 79.8 / 79.9 / 78.8 / 78.9% in rounds 7 / 8 / 9 / 11: no drift.
+- **Break-even with no equity is 63-64% folds.** A 3-bet that is given up costs 2.2 points at 25-40 bb and 1.1 at 40 bb+; a fold wins 1.25 and 0.65.
+- Size: against the button, 77 / 79 / 81 / 83% folds at 2.5x / 2.7x / 3x / 3.5x, so the value is flat from 2.7x to 3.5x. 3x stays.
+- Our own big-blind 3-bets against small-blind / button / cutoff opens (13,744 hands, picked by S005/S006 as the Chen top 21%): +0.48 to +0.81 points a hand at 25-40 bb and
+  +0.30 to +0.39 at 40 bb+ in every band under the top 6%. Against the hijack +0.20 to +0.56 and +0.06 to +0.24. Against earlier seats -0.13 to +0.10.
+- Teams that 3-bet half or more of their big blinds (15 team-rounds, six of round 11's 15 best) 3-bet 78-87% against the three late seats and make +0.13 / +0.19 / +0.27 points per spot
+  against cutoff / button / small blind at 25-40 bb. We (21%) made -0.21 / -0.15 / -0.15.
+- **Never call above 25 bb.** Our big-blind calls lost 0.08-0.22 points to a fold in every hand band. A call beats a fold only against a small-blind open (+0.14), where a 3-bet is worth +0.58.
+- Non-folders exist: 13 of 103 teams in round 11 fold under half the time to these 3-bets (nine of them 26%); 69 fold 70%+. It is uncorrelated with their big-blind fold rate (0.03),
+  so only the direct counter finds them. Hence the ramp: full range at an estimated fold-to-3-bet of 0.60, zero at 0.50.
+- Once the 3-bet is called the whole hand makes -0.38 points (us) and -0.40 (15 best): the value is the 72-79% of the time it ends preflop.
+  An air continuation bet out of position loses (the caller folds 26-29%, a 0.7-pot bet needs 41%), so the flop plan stays "bet 0.40+ equity, check air".
+
+| 3-bet share above 25 bb, one open, no callers | vs small blind | vs button | vs cutoff | vs hijack | earlier |
+|---|---|---|---|---|---|
+| Big blind, 5+ alive | 85% | 80% | 80% | 40% (25-40 bb) / 32% (40 bb+) | S011's 28% / 24% |
+| Big blind, 3-4 alive | 60% | 60% | 50% | | |
+| Small blind, 5+ alive | | 50% | 32% | S011's 24% / 19% | same |
+| Small blind, 3-4 alive | | 36% (3 alive) / 30% (4 alive) | | | |
+
+Each share is multiplied by min(1, opener's open rate / 0.18) and by the ramp. Nothing changes at 25 bb or less.
+
+### 14.2 Heads-up: a solved shove/fold game and what the field does instead
+- Solver: 819 million deals with the real rules gave the pot share of every suit class against every other (1,755 classes); fictitious play solved shove/fold against call/fold in chips
+  (exploitability under 0.0001 bb). A second, independent Monte Carlo (273 million deals) reproduced every best-response cell within 0.01.
+
+| Stack (bb) | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 15 | 20 | 25 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Equilibrium shove % | 97 | 85 | 78 | 75 | 72 | 68 | 64 | 60 | 55 | 48 | 41 |
+| Equilibrium call % | 100 | 99 | 91 | 77 | 67 | 54 | 45 | 39 | 32 | 24 | 20 |
+
+- **The field calls less than equilibrium at every stack**: the 15 best teams by 5-12 points, the rest by 20-45. The best teams shove 5-8 points more than equilibrium at 4-8 bb;
+  the rest shove 5-18 less at 3-8 bb. From 12 bb up everyone shoves far less and raises small, so a shove there is a capped, weak range.
+- Size of the gap in rounds 9-11: we made +0.57 points per 100 heads-up hands, the 15 best +7.07, the rest -1.29. At 5.4 heads-up hands per table that is about 0.35 points per table.
+- **Re-shoving over a small raise is the largest piece** (9-25 bb, 95,000 raises faced). Teams that re-shove under 15% of the time make -0.38 bb per raise faced; 30-45% +0.07; 60-75% +0.47;
+  75%+ (they re-shove 87%) +0.71. Openers fold to it 63% under 13 bb and 77% at 13-25 bb. S006 re-shoved 30%.
+- Our small raises as small blind at 15-21 bb (15,600 raises, a fold is -0.5 bb): only the top 22% beat a fold (+1.04 to +1.24 bb); the 60-78th percentile made -0.26 to -0.40 and
+  everything lower -0.5 to -0.85. Shoving the middle bands at 12-15 bb made about 0 to +0.33.
+- Our shoves at 12 bb or less beat a fold in every rank band. Our calls at 2-3.5 bb: we folded about 2,500 hands whose band made -0.67 to +0.24 where a fold is -1.
+- Rules now in the bot: small blind first in at 15 bb or less shoves the best response to that big blind's call record (unknown seat: 100% to 6 bb, 99 / 98 / 95 / 79% at 8 / 10 / 12 / 15 bb);
+  at 15-21 bb the top 22% raise small and the rest shove, raise or fold by expected value (at field rates: shove the 28-78th percentile, fold below);
+  the big blind calls a shove at least as wide as the best response to that seat's shove frequency; the big blind re-shoves over a small raise at 22 bb or less whenever the model puts it
+  0.4 bb above a fold (against an unknown opener: every hand).
+- Tested and dropped: a fixed shove band at 15-21 bb without the read (-0.13 ± 0.07 heads-up); re-raising the whole continuing range above 22 bb (about -0.2 ± 0.1).
+- Limits: the solver uses the discard of `tools/build_preflop.py`; with the bot's own discard for both players the best responses are 1-8 points wider, so the embedded tables are slightly tight on calls.
+  The small blind may only shove or fold in the model, which is why it guides play above 15 bb rather than deciding it.
+
+### 14.3 Hands that are strong on one board only; river calls; two mediocre boards
+- Method: every one of our 535,198 postflop decisions in rounds 7, 8, 9 and 11 was rebuilt and S011's own `decide_postflop` run on it; field river hands come from 1.09 million shown river holdings.
+- River **calling** in S011 was already right (the field folds 23% to bet-bet-bet, our old bots folded 46%, S011's rules 24%). The corrections are worth about +0.05 points per table.
+- **The leak was not betting.** Heads-up, a checked-through showdown is usually one board each, so a bet that folds the opponent wins the half we would have lost.
+
+| Field fold rate to a river bet (rounds 9-11) | 0.4-0.66 pot | 0.66-1 pot |
+|---|---|---|
+| Checked to us after two checked streets | 50% | 59% |
+| After a flop bet, then a checked turn | 46% | 58.5% |
+| The turn bettor checks to us | 41.5% | 53% |
+| The opponent called a turn bet | 36% | 48% |
+| We lead into a checked-through turn | 37-39% | 48% |
+| We lead into the turn bettor | 19-22%, and it raises 16-18% | never do it |
+
+- Share of the pot kept on the river, checked to us after a checked-through turn: trips or better with a dead second board 0.55-0.57 when checked against 0.70 when bet;
+  two pair 0.53-0.58 against 0.68-0.78; top pair 0.49 against 0.64-0.77 (a selected, stronger sample). Teams that bet 60%+ in that spot keep 0.68-0.73 of the pot; teams under 20% keep 0.59-0.61.
+- No river bluff with no pair: the field folds 50-59% in general but only 38-53% to our own bets there, and checking back already keeps 0.14-0.27 of the pot.
+- **Two mediocre boards** (a pair on both, top pair on neither), heads-up, calls of 0.33-0.66 pot: flop -0.54 points each (n=2,149), turn -0.49 (1,540). The bot now asks for +0.10 more margin.
+- Paying and then folding the river cost 0.80-1.03 points per table under the old bots; under S011's rules 0.25-0.28 remain.
+- Rules now in the bot (heads-up, nobody has bet): trips or better on one board bets 0.75 pot on turn and river; two pair or an overpair TT+ bets 0.66 pot on the river;
+  top pair or a pair with the board's pair bets 0.5 pot on the river and 0.6 on the turn; second pair bets 0.5 pot only after two checks. Never into the previous street's bettor;
+  one-pair bets are skipped against a seat that rarely folds.
+- **Main risk**: our heads-up betting frequency about doubles (turn 34 → 63%, river 38 → 75% of no-bet spots; the 15 best bet 54% and 49%). Our round-10 bot bet 49% of rivers and got 38-41% folds
+  where the field average is 46-50%. If the one-pair bets get called more than about 60% in a real round, remove the two `hi >= 0.55` branches first.
+
+### 14.4 Wildcards: one rare line pays, and variance alone never does
+- **The limp trap.** One top team ("Poker is all you need", second over rounds 9-11) limps 4.5% of first-in hands: 3,974 limps, +0.97 points each. Shown hands at 25 bb or less:
+  AA 149, KK 131, QQ 117, JJ 81, TT 55, ace-x 63. No other top-20 team limps with chips behind. Their limps are raised 75-78% of the time at every depth.
+- In the rule's cells (non-blind seat, 2-4 behind, 3-6 alive) their limps made +2.35 ± 0.29 at 6-15 bb (n=541) and +2.20 ± 0.24 at 15-25 bb (n=470). The same hands in our play made
+  +1.26 ± 0.03 (shove) and +1.60 ± 0.05 (small raise): a difference of +1.08 ± 0.29 and +0.60 ± 0.24. Mechanism: the limp reaches a showdown 59-68% of the time, our shove 27-29%.
+- No gain at 25-40 bb or with 7-8 alive, so the rule stops there. Eligible hands: 0.31 a table at 6-15 bb and 0.25 at 15-25 bb; at most +0.4 points per table (another team's execution, an upper estimate).
+- Rule: limp the top 7% at 6-15 bb (`TRAP_RANK = 0.93`), and half of the top 5% at 15-25 bb (`TRAP_RANK_25 = 0.95`, `TRAP_PCT_25 = 50`, picked by a hash of our cards and the hand number);
+  when raised, go all-in. **Check in the first real round how often our limp is raised; under half, set both ranks to 2.0.**
+- **Variance alone buys nothing.** With exact ICM on real stacks from rounds 9 and 11 there is no spot where a 50% double-or-bust gamble gains: the win chance needed is 0.500 heads-up and
+  higher everywhere else. The shortest stack with 4 alive loses 3.4 points per coin flip.
+- Not in the bot: the river "lock bet" (the river module already bets that class); the chip-leader "bully" shove on the bubble (+0.28 to +0.39 points over a fold in real data, but 0.13 extra
+  shoves a table is about +0.03, and it lost locally).
+- Side finding: our big blind raises 88% over a first-in limp at 25 bb or less. That makes +0.30 points a spot against ordinary limpers and -4.5 a spot against the trapping team
+  (n=87 in 20,000 tables). It matters only if more teams start trapping.
+
+### 14.5 Field archetypes (measured, not in the bot)
+- Six archetypes describe the field. The **blind attacker** is the winning and growing one: 21% of opponent seats in round 6, 35% in round 11, and 13 of the 15 best teams every round since round 7.
+- Our counters identify a seat's archetype only 42-58% of the time after 20-80 hands (the largest class is 36%).
+- On held-out rounds the archetype read beat the raw counters in exactly one spot: our small-blind steal at 15-25 bb. An attacker in the big blind turns every hand below the top 20% into a loss
+  (-0.31 to -0.38 points per raise); every other archetype pays 0.0 to +0.33. Worth +2.9 ± 0.8 (round 11) and +3.4 ± 0.7 (round 9) points per 100 such raises, about +0.03 points per table.
+  Locally it measured -0.10 ± 0.05 over three samples, so it was not merged. The per-seat counters already do most of this work.
+- A seat's past open and shove counters predict its later rates worse than a constant (they drift with table size and stack depth); its 3-bet, bet frequency and big-blind fold rates are predictable.
+- Button raises with the 50-80th percentile above 15 bb lost 10-44 points per 100 against attacker, re-raiser and shover big blinds in rounds 7-9 and 11.
+
+### 14.6 Field drift from round 7 to round 11, and the refreshed constants (`priors`)
+- The big blind re-raises opens more: with 5+ alive 19.6 → 24.2% at 15-25 bb and 14.2 → 18.8% at 40 bb+. It folds less to a raise (0.623 → 0.591, down every round).
+  Openers fold less to a re-raise (0.71 → 0.68). Calls of first-in shoves rose every round (0.192 → 0.202). Everyone folds 1-4 points less to our first-in shoves with 2-4 behind.
+- Shove bands that turned negative in rounds 9 and 11: 6-10 bb with 3 behind, rank 0.40-0.45: -0.50 ± 0.28; with 4 behind, 0.35-0.45: -0.61 ± 0.28 (it was +0.43 in rounds 7-8);
+  10-15 bb with 3 behind, 0.20-0.26: -0.29 ± 0.15.
+- **Open caps sat where chips cross zero; in points the crossing is tighter.** Button at 15-20 bb, the 13-22% band: -0.18 ± 0.04 (n=4,516). Three behind at 15-25 bb, 11-16%: -0.32.
+  Three behind at 25-40 bb, 14-22%: -0.10 ± 0.04.
+- Calling a 40 bb+ re-shove after our own open: the 1.5-2.5% band (most KK) made -1.66 ± 0.40 (n=490), the top 1.5% +5.74. `RE_40 = 0.015`. There is no evidence for it with 4 or fewer alive (n=1).
+- The re-shove floors hold: big blind 0.38-0.45 band +1.47 ± 0.15, small blind 0.20-0.30 +0.89 ± 0.07, heads-up 0.30-0.45 +1.03 ± 0.09.
+- Constants changed: `P_ALLFOLD` (all rows), `JAM_WIDTH` (6-10 and 10-15 bb), caller split 3 : 2 : 1 → 2.1 : 1.45 : 1, `SHOVE_PTS` (5 cells), `CALL_PTS` (2 cells), `OPEN_15`, `OPEN_25`, `OPEN_15_BTN20`,
+  `PRIOR_OPEN` (.40 → .44 with 3-4 alive, .58 → .70 heads-up), `PRIOR_SHOVE`, `PRIOR_F3` .61 → .68, `PRIOR_CALLJAM` .19 → .203, `P_BBF` .63 → .60, `P_3B` .12 → .14, and the anchors `A_BBF`, `A_3B`
+  that keep `steal_adjust` fitted where it was measured. Against unknown seats the button's steal range drops from about 40% to 29%.
+- Two side effects found by the reviewer: the button's re-raise against a cutoff open widens (16.9 → 22.3% above 25 bb, 23.8 → 31.6% re-shove at 25 bb or less; those bands made +0.34 to +0.42 points
+  at 25 bb or less in real play), and the ICM veto bites harder (6 alive, equal 9 bb stacks: the button plays 44% against 62.5%; the shoves it drops made about 0 in real play).
+
+### 14.7 Local results (paired per table, 0 failed hero decisions in every run)
+| Comparison | Tables | Result (points per table) |
+|---|---|---:|
+| S012 − S011, integrator | 2,000 x 5 mixes | **+1.90 ± 0.23** (OLD +1.08, CLONE +1.84, STRONG +3.87, FIELD2 +1.48, CLONE2 +1.22) |
+| S012 − S011, independent verifier | 2,400 x 6 mixes | **+2.07 ± 0.19** (OLD +2.39, CLONE +2.33, STRONG +2.83, FIELD2 +1.80, CLONE2 +0.72, MIRROR +2.58) |
+| S012 − S011, logic verifier | 800 x 4 mixes | +2.51 ± 0.40 |
+| S012 (final bytes) − S011 | 1,000 x 6 mixes | **+1.82 ± 0.29** (OLD +0.73, CLONE +2.67, STRONG +2.39, FIELD2 +2.19, CLONE2 +1.32, MIRROR +1.42) |
+| Same, on the two newest-field mixes over all three runs | CLONE2 5,400; STRESS 4,400 | CLONE2 **+1.01 ± 0.29**; STRESS **+0.86 ± 0.33** |
+| S012 − S005 | 2,000 x 5 mixes | +6.61 ± 0.26 (S011 − S005 on the same tables: +4.70 ± 0.25) |
+| Heads-up matches, S012 − S011 | 1,000-2,000 per opponent | tag +1.3 to +1.4; s5b +1.3 to +1.5; tag2 +1.0 to +1.1; med2 +1.1; top5 +0.5 to +0.7; s10 -0.13 ± 0.23, +0.50 ± 0.26, +0.67 ± 0.17 |
+
+Merge chain at 600 tables x 5 mixes (step itself): headsup +0.18 ± 0.07, river +0.25 ± 0.21, trap +0.31 ± 0.16, bigblind +0.12 ± 0.31, priors +0.32 ± 0.33, teamintel -0.12 ± 0.08 (rejected).
+The same chain on the final 2,000 tables: headsup + river + trap +1.23 ± 0.14, bigblind +0.72 ± 0.18, priors -0.08 ± 0.19.
+S012 points per table (final bytes): 21.02 OLD, 21.38 CLONE, 20.36 STRONG, 22.02 FIELD2, 16.84 CLONE2, 16.28 MIRROR, 17.01 STRESS; first place 20-32%.
+**Expected against the real field: about +0.7 to +1.0 points per table over S011, not the pooled +2.** The clones nearest to rounds 9-11 give the smallest gains, and local gains have overstated before.
+Latency (quiet machine, 40 tables, 4,964 decisions): wall p50 25.2 / p99 81.8 / max 152 µs; CPU p50 25.1 / p99 81.1 / max 156 µs. Real 1 ms limit through `poker-agent play`:
+0 failed decisions in 190 eight-seat tables and 60 upload-format matches. File 125,059 bytes; memory about 500 bytes at 8 seats (27 counters per seat, first byte 0xA9).
+
+### 14.8 What the verifiers found (all minor)
+- Fixed: heads-up with small blind equal to big blind, the 15-21 bb fold branch returned a fold when a check was free (`act()` rescued it; it cannot happen with the default blinds).
+- Added: `update_stats` is skipped when one call carries more than 1,200 events (two seats min-raising each other 500 bb+ deep cost more than the decision budget; never reached at 100 bb).
+- Left as they are, with their cost: one observed heads-up call moves the shove range 14-28 points (`HU_WC = 2`; 4 would be as good, about 0.01 points per table);
+  the trap limp skips the exact-ICM veto (0.003); the two-mediocre-boards margin also hits a pair plus a draw (about 5 spots per 1,000 tables);
+  one heads-up counter overflows after 17-25 small-blind hands and halves that seat's record (10-19 tables per 1,000, ratios kept).
+- Safety: 187,451 fuzzed decisions over 53 table setups (2-10 seats, antes, 1-chip stacks, odd payouts) and 13,614 corrupted memory blobs: 0 illegal actions, 0 escaped exceptions.
+
+### 14.9 Refitted clones and test mixes
+- Tiers by round-11 points: `top5` (5 teams, 17.15-18.68), `tag2` (ranks 6-25, 14.89-17.06), `med2` (ranks 26-80, 10.96-14.76). Real seats per 7 opponents in rounds 9-11:
+  0.31 top5, 1.27 tag2, 3.47 med2, 1.95 from ranks 81+ (those average 7.8 points).
+- Built by `bench/clones/gen2/c2.py` from `target.csv` (S004's engine, every preflop frequency set to the tier's own rate by players alive, seat and stack). About 105 key cells per clone, 1-4 of them off by
+  more than 4 points; turn and river fold-to-bet are 4-10 points off.
+- Mixes: **CLONE2** `tag2 tag2 med2 med2 med2 station maniac` (field-proportional; S005's opens are re-raised 39-42% there, as in round 11), **STRESS** `top5 top5 tag2 tag2 med2 med2 station`,
+  **MIRROR** `s11 s11 s10 s10 tag med station`.
+- Levels do not carry over (S005 scores 12.4 on CLONE2 against 15.30 real): use the mixes for paired differences. There is no clone for ranks 81+ (24% of real seats), and at 5+ alive everyone folds
+  to our first-in shoves 58.6% locally against 65-66% real.
+- **Data note**: heads-up, the engine posts the big blind first, so in `data/hh.duckdb` `blind = 1` is the big blind and `blind = 2` the button when `n_alive = 2`.
+  Any earlier heads-up statistic split by `blind` has the two seats swapped.
+
+### 14.10 Not built yet (evidence in hand, by expected value)
+1. Play after our wide 3-bet is called, flop betting and multiway pots: S012 3-bets 2.9 times a table at 25 bb+ against 1.3 for S011, with a range the postflop rules were not fitted on.
+2. Calls of first-in shoves: the pot share our calls realised implies shover ranges much wider than `JAM_WIDTH` (10-15 bb: .57 / .41 / .32 / .25 / .21 against .33 / .215 / .14 / .10 / .08).
+3. Seat-dependent re-shove floors at 25 bb or less (about 55% against button and small-blind opens).
+4. Open caps tighter still in points (15-25 bb: 0.11 / 0.12 / 0.08 / 0.10 / 0.05 / 0.05; 40 bb+ with 3-6 behind: 0.12 / 0.10 / 0.09 / 0.05).
+5. Cold re-raises with 3+ behind at 40 bb+ with the 5-10% band made -0.16 ± 0.04 (n=3,312); cold calls of all-ins under 3 bb with the 12-25% band made -0.39 ± 0.13.
+6. The 15-25 bb trap at 100% with 3-4 alive (+1.06 ± 0.37 there).
+7. A clone for ranks 81+, and adversarial clones (openers who never fold to a 3-bet, river callers, trappers) to test S012's guards.

@@ -46,8 +46,13 @@ gives `.venv/bin/poker-agent` (`check`, `play`, `pack`) and lets `bench/latency.
   and prints the paired difference per table. 5-10x faster than `play`, no timeouts under load, SE about 0.25 pts at 1,600 tables. It does not enforce the 1 ms limit:
   measure latency separately (`bench/latency_cpu.py` gives per-decision CPU time and is robust to load; `bench/latency.py` is wall clock on a quiet machine).
 - `bench/setup_bots.sh [DIR]` builds the sparring bots (old versions from git + field clones). Standard mixes: OLD `v1 v1 v3 v3 s4 s4 s4`, CLONE `tag tag tag med med station maniac`,
-  STRONG `s5b s5b tag tag tag med med`. Report each mix and the inverse-variance pooled difference.
+  STRONG `s5b s5b tag tag tag med med`, FIELD2 `tag med med station station maniac v1`, **CLONE2** `tag2 tag2 med2 med2 med2 station maniac` (clones of the round 9-11 tiers,
+  field-proportional: the mix to trust most), STRESS `top5 top5 tag2 tag2 med2 med2 station`, MIRROR `s11 s11 s10 s10 tag med station`. Report each mix and the inverse-variance pooled difference.
+  `ab.py` prints paired differences against the **first** arm only: list the base first.
+- Heads-up check: pass a single opponent (`--opps tag2`). A win is 50 points and a loss 30 under 50/30/20.
 - Calibration against real rounds: S005 over S004 was +2.8 (OLD) and +1.4 (CLONE) locally and +1.0 in the field. Local gains overstate; the sign has been right every time so far.
+  Levels do not carry over either (S005 scores 12.4 on CLONE2, 15.30 real). The newer the clones, the smaller the gain: S012 over S011 is +2.3 on the old mixes and +1.0 on CLONE2.
+- Clone generators: `bench/clones/gen.py` (rounds 1-4) and `bench/clones/gen2/c2.py gen` (tiers of rounds 9-11 from `target.csv`; `measure.py real OUT.csv` rebuilds the targets from `data/hh.duckdb`).
 
 ## Judge all-in decisions in tournament points
 The hand histories carry `equity_before` / `equity_after` per seat (ICM points). For push/fold, calls of shoves and re-shoves, compare the action's points with a fold's points in the same
@@ -63,6 +68,7 @@ cell (stack, players behind, hand-rank band). Chips mislead: shoves with 3+ behi
 ## Round analysis pipeline (2 minutes for a new round)
 `python3 -I tools/hh_etl.py OUT rN=data/rounds/<id>/hands.jsonl.gz && tools/hh_load.sh OUT data/hh.duckdb append`, then SQL on `data/hh.duckdb`
 (tables `actions`, `seathands`, `hands`, `seats`, `teams`; columns in `docs/STRATEGY.md` §1.2). Always check which bot version played from its fingerprints first.
+Heads-up (`n_alive = 2`) the engine posts the big blind first: `blind = 1` is the **big blind** and `blind = 2` the button. Do not load into the DB while agents hold it open (use a side file and merge).
 
 ## Ingesting tournament hand histories
 - Downloads arrive per round from the team page or the round page, as the full set (large) or a subset. Start with the subset when time is tight. Store them on the build box under `~/work/data/rounds/<round>/` (gitignored). Never commit them.

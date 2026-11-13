@@ -58,3 +58,6 @@ bench/*.log
 bench/results/
 bench/v1/
 bench/v2/
+bench/v3a/
+bench/v3b/
+bench/hero-*/

@@ -16,7 +16,7 @@ seed = sys.argv[2] if len(sys.argv) > 2 else "lat"
 opps = sys.argv[3:] or ["check_or_fold"] * 4 + ["min_raiser"] * 3
 import os
 ours = load(Path(os.environ.get("BOT", root / "bot/agent.py")), "ours")
-others = {n: load(root / f"starter-kit/examples/{n}/agent.py", n) for n in set(opps)}
+others = {n: load(root / "bench" / n / "agent.py" if (root / "bench" / n).is_dir() else root / f"starter-kit/examples/{n}/agent.py", n) for n in set(opps)}
 rules = TableRules(variant="double_board_turn_discard", players=1 + len(opps))
 variant = load_variant(rules.variant)
 times = {}; illegal = 0

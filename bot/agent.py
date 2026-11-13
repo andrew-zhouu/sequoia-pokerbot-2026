@@ -6,6 +6,9 @@ improve on the board, and draws. The discard enumerates every river card for eac
 three two-card holdings on both boards (~250 evaluations, well under 1 ms).
 """
 
+import json
+from bisect import bisect_left
+
 import eval7
 import poker_agent_sdk
 from poker_agent_sdk import Action, GameState
@@ -192,6 +195,91 @@ def position(state):
     return ((i - 2) % n) / (n - 1)
 
 
+# ---------------------------------------------------------------- opponent tracking
+#
+# Per-seat preflop counts, kept in `memory` and updated from `state.events`, blended with
+# priors measured on the real field (practice round 13b7f112, 2,500 tables).
+# Stats list per seat: [unopened_chances, opens, faced_3bet, folded_to_3bet,
+#                       first_actions, shoves, faced_shove, called_shove]
+
+PRIOR_OPEN = {"5+": 0.25, "3-4": 0.40, "HU": 0.58}
+PRIOR_SHOVE = {"5+": 0.03, "3-4": 0.12, "HU": 0.24}
+PRIOR_F3 = 0.61
+PRIOR_CALLJAM = 0.27
+PRIOR_W = 8.0
+
+# Shove-or-fold below these effective stacks (BB); above them, normal small raises.
+JAM_LATE = 10
+JAM_EARLY = 10
+
+
+def bucket(state):
+    n = sum(1 for s in state.seats if s.status != "busted")
+    return "HU" if n <= 2 else "3-4" if n <= 4 else "5+"
+
+
+def rate(num, den, prior):
+    return (num + PRIOR_W * prior) / (den + PRIOR_W)
+
+
+def load_memory(memory, state):
+    try:
+        m = json.loads(memory) if memory else {}
+        if not isinstance(m, dict) or not isinstance(m.get("s", {}), dict):
+            m = {}
+    except Exception:  # Cut or corrupt memory: start over.
+        m = {}
+    m.setdefault("s", {})
+    m.setdefault("k", {})  # Last known stack per seat (from `stack` events).
+    m.setdefault("p", None)  # Parse state of the hand in progress.
+    try:
+        update_stats(m, state)
+    except Exception:
+        m["p"] = None
+    return m
+
+
+def update_stats(m, state):
+    stats, stacks, p = m["s"], m["k"], m["p"]
+    start = state.config.starting_stack
+    for e in state.events:
+        kind = e.kind
+        if kind == "hand":
+            p = {"pre": 1, "r": [], "a": [], "j": None, "cj": [], "f3": 0}
+        elif kind == "stack" and e.seat is not None:
+            stacks[str(e.seat)] = e.amount
+        elif p and p["pre"]:
+            if kind == "board":
+                p["pre"] = 0
+            elif kind in ("fold", "check", "call", "raise") and e.seat is not None:
+                s = str(e.seat)
+                st = stats.setdefault(s, [0] * 8)
+                if s not in p["a"]:
+                    p["a"].append(s)
+                    st[4] += 1
+                    if not p["r"]:
+                        st[0] += 1
+                        st[1] += kind == "raise"
+                if len(p["r"]) >= 2 and s == p["r"][0] and not p["f3"]:
+                    p["f3"] = 1
+                    st[2] += 1
+                    st[3] += kind == "fold"
+                if p["j"] is not None and s != p["j"] and s not in p["cj"]:
+                    p["cj"].append(s)
+                    st[6] += 1
+                    st[7] += kind in ("call", "raise")
+                if kind == "raise":
+                    if p["j"] is None and e.amount >= 0.97 * stacks.get(s, start):
+                        p["j"] = s
+                        st[5] += 1
+                    p["r"].append(s)
+    m["p"] = p
+
+
+def seat_stat(m, seat):
+    return m["s"].get(str(seat), [0] * 8)
+
+
 # ---------------------------------------------------------------- actions
 
 def raise_to(state, total):
@@ -213,10 +301,12 @@ def me(state):
     return next(s for s in state.seats if s.seat == state.seat)
 
 
-def decide_preflop(state):
+def decide_preflop(state, m):
     """Ranges as hand percentiles: wider with fewer players left to act, better pot odds and
-    shorter stacks; push or fold at 15 big blinds or less."""
+    shorter stacks; push or fold when short. Calling and 3-betting ranges follow the
+    raiser's observed tendencies (field priors until we have data)."""
     bb = max(1, state.blinds.big_blind)
+    bk = bucket(state)
     my = me(state)
     mine = my.stack + my.bet
     others = [s.stack + s.bet for s in state.seats
@@ -231,8 +321,17 @@ def decide_preflop(state):
     if high_bet <= bb:  # Unopened, or limped.
         limpers = sum(1 for e in state.history if e.kind == "call")
         frac = OPEN.get(k, 0.12) * (0.8 ** max(0, limpers))
-        if eff_bb <= 15:
-            if pct >= 1 - min(0.95, frac * (1 + (15 - eff_bb) / 12)):
+        jam_zone = JAM_LATE if k <= 2 else JAM_EARLY  # Field calls ~20-30% of 8-25 BB shoves.
+        if eff_bb <= jam_zone:
+            # Tighten against players behind who call shoves often, widen against folders.
+            acted = {e.seat for e in state.history if e.kind in ("fold", "check", "call", "raise")}
+            waiting = [s.seat for s in state.seats if s.seat != state.seat
+                       and s.status == "active" and s.seat not in acted]
+            if waiting:
+                cj = sum(rate(seat_stat(m, s)[7], seat_stat(m, s)[6], PRIOR_CALLJAM)
+                         for s in waiting) / len(waiting)
+                frac *= max(0.6, min(1.3, PRIOR_CALLJAM / max(0.05, cj)))
+            if pct >= 1 - min(0.95, frac * (1 + (jam_zone - eff_bb) / 12)):
                 return jam()
         elif pct >= 1 - frac:
             size = 2.2 if len(others) <= 1 else 2.5
@@ -245,12 +344,34 @@ def decide_preflop(state):
 
     # Facing a raise (or a shove).
     odds = to_call / (state.pot + to_call)
-    raisers = len({e.seat for e in state.history if e.kind == "raise"})
+    raise_seats = [e.seat for e in state.history if e.kind == "raise"]
+    raisers = len(set(raise_seats))
+    opener, last = raise_seats[0], raise_seats[-1]
+    so, sl = seat_stat(m, opener), seat_stat(m, last)
+    open_rate = rate(so[1], so[0], PRIOR_OPEN[bk])
     defend = (0.12 + 1.1 * odds) / (1 + 0.15 * k) / (1 + 0.5 * max(0, raisers - 1))
-    if to_call >= 0.5 * mine:  # Calling commits us: pure pot odds, Pittsburgh runs close.
-        defend = 0.06 + 1.0 * odds
-    defend = min(0.85, defend)
-    reraise = defend * 0.3
+    defend = min(defend, max(0.12, 1.4 * open_rate))  # Don't over-defend vs tight openers.
+    committed = to_call >= 0.5 * mine
+    shover = next((s for s in state.seats if s.seat == last), None)
+    if committed or (shover is not None and shover.status == "all_in"):
+        # Call a shove with roughly the top of the shover's own range, scaled by odds.
+        shove_rate = rate(sl[5], sl[4], PRIOR_SHOVE[bk])
+        width = max(shove_rate, open_rate if raisers == 1 and not committed else 0)
+        defend = min(0.85, max(width * (0.6 + 1.2 * odds), 2 * odds - 0.8))
+        if state.players_remaining == len(state.config.payouts) + 1:
+            shortest = min(s.stack + s.bet for s in state.seats if s.status != "busted")
+            if mine > shortest:  # Money bubble: let the short stack bust first.
+                defend *= 0.75
+        reraise = defend * 0.4
+    else:
+        reraise = defend * 0.3
+        if raisers == 1:
+            f3 = rate(so[3], so[2], PRIOR_F3)
+            if f3 >= 0.6 and k <= 2:  # Opener folds to 3-bets: 3-bet more, scaled by looseness.
+                reraise += (f3 - 0.55) * 0.8 * min(1.0, open_rate / 0.3)
+            elif f3 < 0.45:  # Sticky opener: 3-bet for value only, flat more.
+                reraise = defend * 0.2
+        reraise = min(reraise, defend)
     if pct >= 1 - reraise:
         if eff_bb <= 25 or to_call >= 0.3 * mine:
             return jam()
@@ -290,7 +411,7 @@ def safe_default(state):
     return fold_or_check(state)
 
 
-def decide(state):
+def decide(state, m):
     if state.phase == "discard":
         boards = [list(b) for b in state.variant["boards"]]
         return Action("discard", cards=(choose_discard(list(state.cards), boards),))
@@ -298,7 +419,7 @@ def decide(state):
         first = state.legal_actions[0]
         return Action(first.kind, first.min_amount)
     if not state.board:
-        return decide_preflop(state)
+        return decide_preflop(state, m)
     return decide_postflop(state)
 
 
@@ -316,9 +437,19 @@ def legal(state, action):
 class Agent(poker_agent_sdk.Agent):
     def act(self, state: GameState, memory: bytes) -> tuple[Action, bytes]:
         try:
-            action = decide(state)
+            m = load_memory(memory, state)
+        except Exception:
+            m = {"s": {}, "k": {}, "p": None}
+        try:
+            action = decide(state, m)
             if action is None or not legal(state, action):
                 action = safe_default(state)
         except Exception:
             action = safe_default(state)
-        return action, b""
+        try:
+            out = json.dumps(m, separators=(",", ":")).encode()
+            if len(out) > 16000:
+                out = b""
+        except Exception:
+            out = b""
+        return action, out
